@@ -1,242 +1,162 @@
-# WebAI-to-API
+<div align="center">
 
-<p align="center">
-  <img src="./assets/Server-Run-WebAI.png" alt="WebAI-to-API Server" height="160" />
-  <img src="./assets/Dashboard.png" alt="Dashboard" height="160" />
-</p>
+<img src="./logo.jpg" alt="CLI Proxy API" width="144">
 
-**WebAI-to-API** is a browser-native AI runtime that exposes browser-based AI services through OpenAI-compatible APIs.
+# CLI Proxy API Management Center
+
+**Your proxy, at a glance. Your configuration, in control.**
+
+A lightweight Web UI for CLI Proxy API.<br>
+Manage providers, credentials, quotas, and logs — from a single HTML file.
+
+[![Backend: v8](https://img.shields.io/badge/Backend-v8-5865F2?style=flat-square)](https://github.com/router-for-me/CLIProxyAPI)
+[![Single-file build](https://img.shields.io/badge/Build-single_HTML-0F766E?style=flat-square)](#deployment)
+[![License: MIT](https://img.shields.io/badge/License-MIT-64748B?style=flat-square)](LICENSE)
+
+**English** · [简体中文](README_CN.md)
+
+[Get started](#quick-start) · [Features](#features) · [Development](#development) · [Releases](https://github.com/router-for-me/Cli-Proxy-API-Management-Center/releases)
+
+</div>
 
 ---
+
+## One place to manage your instance
+
+From everyday configuration to troubleshooting, keep the essentials close at hand.
+
+| Configure | Connect | Observe |
+| --- | --- | --- |
+| Edit settings visually or in YAML, with a diff before saving. | Manage provider keys, auth files, and OAuth flows. | Check instance status, provider quotas, and request logs. |
+
+**Single-file deployment** · **Responsive layout** · **Four UI languages**
+
+> [!IMPORTANT]
+> Requires **CLI Proxy API ≥ 8.0.0**; the latest v8 release is recommended. This repository is the management UI, not the proxy — it does not forward traffic. It uses the **v8 Management API** (`/v8/management`) and v8 configuration layout, with no v0 fallback. Plugin resources and custom extensions retain their backend-declared paths.
+
+## Quick start
+
+The UI is bundled with [CLI Proxy API](https://github.com/router-for-me/CLIProxyAPI). No separate frontend deployment is needed for the standard setup.
+
+1. Start your CLI Proxy API service.
+2. Open `http://<host>:<api_port>/management.html`.
+3. Enter your **management key** and connect.
+
+The API address is detected from the page URL and can be changed manually.
+
+> [!NOTE]
+> The **management key** signs you into this UI. Client keys in `access.api-keys` authorize requests to the proxy — they are not interchangeable.
+
+<details>
+<summary><strong>Connection settings & remote access</strong></summary>
+
+The UI accepts addresses such as `localhost:8317`, `https://example.com:8317`, or `http://example.com:8317/v8/management`; the management suffix is removed automatically.
+
+Management requests use `Authorization: Bearer <MANAGEMENT_KEY>`. Remote access may require `management.allow-remote: true` on the server. See the [backend documentation](https://github.com/router-for-me/CLIProxyAPI) for authentication rules and server-side limits.
+
+</details>
+
+<details>
+<summary><strong>Upgrading from v7</strong></summary>
+
+Upgrade the backend first and back up `config.yaml`. The backend returns the v8 configuration layout on reads; a successful v8 configuration write migrates the stored file. The editor only writes v8 fields:
+
+- `access.api-keys`: client keys for accessing the proxy.
+- Top-level `api-keys`: upstream provider groups.
+
+</details>
 
 ## Features
 
-* OpenAI-compatible `/v1/chat/completions` API
-* Provider-based architecture with unified routing
-* Streaming response support (SSE)
-* Conversation continuation support
-* Health, readiness, and runtime diagnostics endpoints
-* Docker deployment support
-* Authentication management and browser login workflows
-
----
-
-## Available Providers
-
-### Gemini
-
-Provides access to Google Gemini models through either the WebAPI backend or a browser-native Playwright runtime.
-
----
-
-## Quick Start
-
-**Prerequisites:** Git, Python `>=3.11,<3.13` and Poetry. On Windows, use Python `3.11.10+` or `3.12.4+` for secure Gemini WebAPI temporary-cookie-cache handling. See the [Installation Guide](docs/installation.md) for full installation and troubleshooting details.
-
-### 1. Install and Set Up
-
-Clone the repository, enter the project directory, then run the setup wrapper for your platform.
-
-**Linux / macOS**
-
-```bash
-git clone https://github.com/Amm1rr/WebAI-to-API.git
-cd WebAI-to-API
-./install.sh
-```
-
-**Windows PowerShell**
-```
-git clone https://github.com/Amm1rr/WebAI-to-API.git
-cd WebAI-to-API
-.\install.ps1
-```
-
-The wrappers create missing configuration and runtime state, install project dependencies and Playwright Chromium, then run diagnostics. See the [Installation Guide](docs/installation.md) for manual setup, troubleshooting, and Make shortcuts.
-
-### 2. Configure
-
-Review the generated `config.conf`. Core Gemini settings include:
-
-```ini
-[Gemini]
-backend = webapi
-default_model = gemini-3-flash
-extended_thinking = false
-```
-
-See the [Configuration Guide](docs/configuration.md) for provider, proxy, logging, and authentication settings.
-
-### 3. Authenticate
-
-For browser-based Gemini authentication:
-
-```bash
-poetry run python verify_login.py
-```
-
-Gemini WebAPI can also use configured cookies. See the [Configuration Guide](docs/configuration.md) for authentication methods. For Docker authentication, see the [Docker Deployment Guide](docs/docker.md).
-
-### 4. Start the Server
-
-```bash
-poetry run python src/run.py
-```
-
-* API: `http://localhost:6969`
-* Dashboard: `http://localhost:6969/ui`
-* Swagger UI: `http://localhost:6969/docs`
-
----
-
-## Updating
-
-### Host
-
-**Linux / macOS**
-```bash
-./update-linux-macos.sh
-```
-
-**Windows**
-```cmd
-update-windows.cmd
-```
-
-Updates are version-driven from `origin/master`. See the [Updater Guide](docs/updating.md) for locking, preflight checks, rollback, dependency sync, and platform details.
-
-### Docker
-
-```bash
-git pull
-APP_UID=$(id -u) APP_GID=$(id -g) docker compose up -d --build
-```
-
-See the [Docker Deployment Guide](docs/docker.md) for Docker setup and deployment details.
-
----
-
-## Send Your First Request
-
-```bash
-curl -X POST http://localhost:6969/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "gemini-3-flash",
-    "messages": [
-      {
-        "role": "user",
-        "content": "Hello!"
-      }
-    ]
-  }'
-```
-
----
-
-## Dashboard
-
-Open the dashboard at `http://localhost:6969/ui`. It provides runtime status, authentication view, model and API discovery, a playground, and conversation management where supported. See the [Dashboard Guide](docs/dashboard.md).
-
----
-
-## Main Endpoints
-
-| Endpoint | Purpose |
+| Area | What you can do |
 | --- | --- |
-| `/v1/chat/completions` | Main OpenAI-compatible chat endpoint |
-| `/v1/stateless/chat/completions` | Canonical client-owned-history Gemini WebAPI chat endpoint |
-| `/v1/stateless/models` | Direct Gemini WebAPI models valid for stateless chat (including valid slash-containing IDs) |
-| `/v1/temporary/chat/completions` | Deprecated temporary compatibility endpoint (delegates to stateless) |
-| `/v1/models` | Current runtime model catalog |
-| `/v1/conversations` | Manage persisted Gemini WebAPI conversations |
-| `/v1/auth/status` | Authentication status |
-| `/v1/auth/login` | Interactive browser login trigger |
-| `/v1/runtime/status` | Runtime diagnostics |
-| `/health` | Liveness |
-| `/ready` | Runtime readiness |
-| `/translate` | Translate It! compatibility endpoint |
-| `/ui` | Dashboard |
+| **Dashboard** | See connection status, server version, build date, and model availability at a glance. |
+| **Configuration** | Edit common settings and client keys visually, or use the YAML editor with search, highlighting, and a save diff preview. |
+| **AI providers** | Configure Gemini, Codex, Claude, Vertex, and OpenAI-compatible providers; manage keys, headers, proxies, and model mappings. |
+| **Auth files & OAuth** | Upload, download, and organize credentials; connect supported providers with OAuth or device flows; manage model aliases and exclusions. |
+| **Quotas** | Inspect quota and usage information for supported providers, including Claude, Antigravity, Codex, Kimi, and xAI/Grok. |
+| **Logs** | Follow logs with auto-refresh, search, hide management traffic, and download request error logs. |
+| **Plugins** | Access plugin management when the connected backend advertises support. |
+| **System** | Check for updates, inspect available models, and clear local login data. |
 
-See [API Documentation](docs/api.md) for the complete API surface, including compatibility and legacy endpoints.
+Supports **English, 简体中文, 繁體中文, and Русский**, with browser-language detection and a manual language switch. Responsive layouts support desktop, tablet, and mobile use in modern Chrome, Firefox, Safari, and Edge.
 
----
+## Deployment
 
-## Hermes / Stateless API
+To build your own single-file UI, use **Bun 1.4.3**:
 
-Hermes Agent and other client-owned-history clients can use the canonical stateless endpoint:
-
-```text
-http://127.0.0.1:6969/v1/stateless
+```bash
+bun install --frozen-lockfile
+bun run build
 ```
 
-Append `/models` for discovery or `/chat/completions` for requests:
+The output is **`dist/index.html`**, with JavaScript, CSS, and bundled assets inlined. The release workflow renames it to `management.html` for backend hosting.
 
-```text
-GET  /models
-POST /chat/completions
+Use `bun run preview` to preview locally. Prefer an HTTP server over opening the file via `file://`, which can encounter browser CORS restrictions.
+
+<details>
+<summary><strong>Release details</strong></summary>
+
+- Tags matching `vX.Y.Z` trigger [the release workflow](.github/workflows/release.yml).
+- The UI version is injected at build time from `VERSION`, then git tags, then the package version, with `dev` as the final fallback.
+- Hash routing and an ES2020 build target keep deployment simple.
+
+</details>
+
+## Development
+
+```bash
+bun install --frozen-lockfile
+bun run dev
 ```
 
-This surface uses direct Gemini WebAPI execution only (`temporary=True`, no `conversation_id`, no SQLite snapshots, client owns and resends all history). Slash-containing model IDs are valid when advertised by the Gemini WebAPI runtime catalog. Streaming and tool calling are supported. The legacy `/v1/temporary/chat/completions` endpoint remains as a deprecated compatibility wrapper that delegates to the same implementation. See the [API Documentation](docs/api.md#stateless-chat-api) and [Stateless Chat Contract](docs/specs/stateless-chat-contract.md).
+Open `http://localhost:5173` and connect to your backend instance.
 
----
+**Built with** React 19 · TypeScript 6 · Vite 8 · Zustand · Axios · React Router 7 · Motion · CodeMirror 6 · SCSS Modules · i18next.
 
-## Supported Models and Routing
+| Command | Purpose |
+| --- | --- |
+| `bun run dev` | Start the Vite dev server |
+| `bun run build` | TypeScript compilation + production build |
+| `bun run preview` | Serve the build locally |
+| `bun run test` | Run Bun tests |
+| `bun run lint` | Run ESLint; warnings are not treated as failures |
+| `bun run type-check` | Run `tsc --noEmit` |
+| `bun run verify` | Run tests, lint, and build |
+| `bun run format` | Format source files with Prettier |
 
-Available models depend on configured providers and runtime availability. Use `/v1/models` as the authoritative current catalog.
-
-```text
-gemini-3-flash
-playwright/gemini-3-flash
-```
-
-Unprefixed Gemini models use the configured Gemini backend. `playwright/...` forces browser-native Gemini routing, while `atlas/...` routes to Atlas. See [API Documentation](docs/api.md) for full routing behavior.
-
----
-
-## Configuration Summary
-
-Configure Gemini backend selection (`webapi` or `playwright`), default model, provider enablement, proxy, logging, and Atlas API access in `config.conf` and `.env`. Set a default for Extended Thinking with `[Gemini].extended_thinking`, or override it per request with `provider_options.gemini.extended_thinking`. See the [Configuration Guide](docs/configuration.md).
-
----
-
-## File Support
-
-OpenAI-style file content parts are supported by Gemini WebAPI. Gemini Playwright and Atlas do not currently support file parts, and Gemini WebAPI does not preserve exact text/file interleaving. See [API Documentation](docs/api.md) for supported formats and limits.
-
----
+Issues and PRs are welcome. Include reproduction steps, backend and UI versions, screenshots for UI changes, and verification results. See [AGENTS.md](AGENTS.md) for repository conventions.
 
 ## Security
 
-WebAI-to-API does not provide caller API authentication. Keep the default localhost binding unless external authentication and access control protect the service. See the [Docker Deployment Guide](docs/docker.md) and [Dashboard Guide](docs/dashboard.md).
+Treat the management key as a secret. When **remember password** is enabled, it is persisted in browser storage using reversible obfuscation — **not encryption**.
+
+Use a trusted device or dedicated browser profile. Enable remote management only after evaluating the exposure of your server.
+
+## Troubleshooting
+
+<details>
+<summary><strong>Connection or authentication problems</strong></summary>
+
+- **Cannot connect / 401:** check the API address and management key. Remote connections may require remote management to be enabled.
+- **Repeated authentication failures:** the server may temporarily block remote IPs.
+
+</details>
+
+<details>
+<summary><strong>Missing pages, unsupported features, or failed tests</strong></summary>
+
+- **Logs page missing:** enable “Logging to file” in Basic Settings.
+- **Feature unsupported:** check the backend version and whether the relevant endpoint is enabled. Some capabilities depend on backend support.
+- **Model list unavailable:** querying `/v1/models` requires at least one proxy API key.
+- **OpenAI provider test fails:** this test runs in the browser and depends on the provider's network reachability and CORS policy. Failure does not necessarily mean the backend cannot reach it.
+
+</details>
 
 ---
 
-## Documentation
+<div align="center">
 
-* [Installation Guide](docs/installation.md)
-* [API Documentation](docs/api.md)
-* [Configuration Guide](docs/configuration.md)
-* [Architecture Guide](docs/architecture.md)
-* [Docker Deployment Guide](docs/docker.md)
-* [Dashboard Guide](docs/dashboard.md)
-* [Updater Guide](docs/updating.md)
+[CLI Proxy API](https://github.com/router-for-me/CLIProxyAPI) · [Report an issue](https://github.com/router-for-me/Cli-Proxy-API-Management-Center/issues) · [MIT License](LICENSE)
 
-Interactive API documentation is available through Swagger UI when the server is running.
-
----
-
-## Star History
-
-[![Star History Chart](https://star-history.dera.page/svg?repos=Amm1rr/WebAI-to-API\&type=Date)](https://star-history.dera.page/#Amm1rr/WebAI-to-API&Date)
-
----
-
-## License
-
-WebAI-to-API is licensed under the MIT License. See [LICENSE](LICENSE) for the full text.
-
-
-<br>
-
-[![](https://visitcount.itsvg.in/api?id=amm1rr\&label=V\&color=0\&icon=2\&pretty=true)](https://github.com/Amm1rr/)
+</div>

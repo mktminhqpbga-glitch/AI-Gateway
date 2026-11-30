@@ -1,139 +1,71 @@
-# WebAI-to-API: Agent & Contributor Guide
+# Repository Guidelines
 
-This document specifies the architectural governance, runtime contracts, and operational guidelines for WebAI-to-API. It is the authoritative guide for contributors and AI agents working on the browser-native runtime.
+## Project Scope & Structure
 
-> **Scope of this Document**: This file serves as a contributor governance guide. Detailed behavioral guarantees and technical invariants are codified in the [Runtime Contract Map](#6-runtime-contract-map) inside `docs/`, which remain the normative authority for the system. The runtime contracts primarily govern the hardened Playwright runtime layer.
+This is a React 19 + TypeScript + Vite management frontend for CLI Proxy API, not the proxy itself. For management operations, use the v8 Management API under `/v8/management` and the v8 configuration layout; do not add v0 fallbacks or legacy config adapters. The public model list (`/v1/models`) is not a Management API endpoint. Plugin resources and custom HTTP extensions are exceptions: preserve their backend-declared paths. The one sanctioned v0 touchpoint is `src/services/api/legacyBackendProbe.ts`: after a v8 login 404 it only detects an outdated backend to show a clearer error, and must never supply application data or act as a login fallback.
 
-## Mandatory Architectural Directives
+- `src/features/`: feature-owned pages, components, hooks, types, and logic. Current features are `dashboard`, `providers`, `authFiles`, `oauth`, `quota`, `config`, `logs`, `plugins`, and `routing`. Prefer this layout for new feature work.
+- `src/pages/`: remaining route pages outside the feature layout (login, system, and the auth-file OAuth excluded-model/model-alias editors). Follow nearby conventions when modifying these; do not migrate unrelated code.
+- `src/components/`, `src/hooks/`, `src/utils/`: shared UI, hooks, and utilities. Keep feature-specific code within its feature rather than promoting it prematurely.
+- `src/services/api/`: API client, domain endpoints, and backend data normalization. `src/services/storage/`: browser persistence.
+- `src/stores/`: Zustand state. `src/types/`: shared types. `src/styles/`: global styles and theme tokens.
+- `src/App.tsx`: hash-router setup. `src/router/MainRoutes.tsx`: authenticated route table. `ProtectedRoute` and `MainLayout` guard and wrap the authenticated app.
+- `src/assets/`: bundled assets, including provider icons in `icons/`.
+- `src/i18n/locales/`: `en.json`, `zh-CN.json`, `zh-TW.json`, `ru.json`, `vi.json`, `ko.json`, and `tr.json`, registered in `src/i18n/index.ts`; fallback language is `zh-CN`. Update all seven files when adding or changing translation keys, including accessible labels. Run `bun test tests/localeParity.test.ts` to check keys, interpolation tokens, and plural forms against English.
 
-* **Architectural Consistency:** Preserve the established runtime architecture, ownership boundaries, and lifecycle invariants.
-* **Clean & Maintainable Code:** Prefer clarity, determinism, and maintainability over clever or overly abstract solutions.
-* **No Unscoped Refactors:** Avoid unrelated rewrites or architectural changes unless explicitly required.
-* **Documentation Consistency:** Keep comments, structured logs, and documentation aligned with the implemented behavior whenever modifying logic.
-* **Pragmatic Engineering:** Avoid unnecessary over-engineering. Implement the smallest solution that fully satisfies the runtime contracts and operational requirements.
-* **Regression Safety:** New changes must preserve existing runtime guarantees, API behavior, and operational stability unless an intentional breaking change is explicitly requested.
-* **Evidence-Driven Changes:** Base technical decisions on actual code paths, runtime behavior, and authoritative specifications rather than assumptions.
-* **Structural Discipline:** Follow the established project structure, ownership hierarchy, and authoritative runtime contracts in `docs/`.
+## Build, Test, and Development Commands
 
-## 1. Technical Vision
+Use Bun; `package.json` pins `bun@1.4.3`, and CI uses Node.js 24. Keep dependency changes consistent with `bun.lock`; do not introduce another package manager's lockfile.
 
-**WebAI-to-API** is a specialized **Web AI Runtime** that converts browser-based AI interfaces into high-availability, OpenAI-compatible APIs. Unlike legacy systems that rely on reverse-engineered internal protocols, this runtime drives real browser sessions via Playwright, ensuring strong resilience against web UI updates and providing a deterministic and strongly-governed runtime layer for browser-native LLM integration.
+- `bun install --frozen-lockfile`: install locked dependencies.
+- `bun run dev`: start Vite at `http://localhost:5173` by default.
+- `bun run build`: TypeScript compilation followed by the production Vite build.
+- `bun run preview`: serve the built output locally.
+- `bun run test`: run all Bun tests.
+- `bun test tests/apiError.test.ts`: example focused test run.
+- `bun run lint`: run ESLint over TypeScript/TSX files. Some rules emit warnings; the current command does not enforce zero warnings.
+- `bun run type-check`: run `tsc --noEmit`; the main TypeScript config includes `src`, not `tests`.
+- `bun run verify`: run tests, lint, and build (which includes TypeScript compilation).
+- `bun run format`: format all `src/**/*.{ts,tsx,css,scss}`. Prefer targeted formatting of changed files during routine work to avoid unrelated diffs.
 
----
+## Deployment Constraints
 
-## 2. Core Runtime Architecture
+The production artifact is a single `dist/index.html` with JS/CSS and bundled assets inlined by `vite-plugin-singlefile`. The release workflow renames it to `management.html` for backend hosting; pushing a tag matching `v*` triggers the release workflow.
 
-The system operates according to a strict ownership hierarchy and state machine.
+Preserve hash routing and single-file deployment. Changes to assets, imports, code splitting, or build configuration must not introduce required external build artifacts. Do not edit generated `dist/` files. App version is injected as `__APP_VERSION__` from the `VERSION` environment variable, then `git describe`, then the package version (unless `0.0.0`), falling back to `dev`.
 
-### 2.1 Component Hierarchy
-1. **BrowserEngine**: Global singleton. Authoritative owner of the active `BrowserRuntime`, Browser handle, browser generation, shutdown intent/source, provider-session registry, and terminal orchestration.
-2. **BrowserRuntime**: Browser-process launch mechanics only (start, launch, disconnect binding, connection checks, browser close, driver stop). Selected by `create_browser_runtime()` via `[Browser] runtime`; only `playwright` is supported (`PlaywrightChromiumRuntime`). Never owns recovery, session, or shutdown policy. It does not abstract Page/Context APIs.
-3. **ProviderSession**: Created per provider (Gemini, etc.). Authoritative owner of the `BrowserContext`, `keepalive_page`, PersistentTabs/pages, lifecycle tasks, active-request abort/signal handles, and session-scoped recovery logic.
-4. **AuthManager**: Provider-agnostic orchestrator for authentication lifecycle, concurrency locks, and background login tasks.
-5. **ManagedPage**: Request-scoped resource container. Authoritatively owns exactly one semaphore permit and one `PersistentTab` lease.
-6. **PersistentTab**: Long-lived browser page in the session registry. Owns its individual `_lock` and internal state.
+## API Contracts & State
 
-### 2.2 Lifecycle & Ownership
-- **Generation Invalidation**: Tracks browser process generations to automatically invalidate stale contexts, `PersistentTab` objects, active leases, cached references, and request-scoped bridge state after a browser generation rollover or fatal disconnect.
-- **Terminal Shutdown**: Once `BrowserEngine` initiates shutdown, the active engine lifecycle cannot be resurrected. Runtime components must fail fast and may never re-initialize the browser after terminal shutdown begins.
-- **Deterministic Teardown**: Request cleanup MUST follow a strict sequence (Observers -> Tasks -> Callbacks -> Queues -> Leases) to prevent late-event races.
-- **Auth Separation**: Provider-specific authentication logic (URLs, selectors, recovery hooks) is encapsulated in dedicated strategy classes (e.g., `GeminiAuthStrategy`) and registered with the `AuthManager`.
+- Treat backend contracts as the source of truth. Inspect `../CLIProxyAPI` before changing endpoint names, payloads, provider keys, OAuth callback parameters, auth-file semantics, or plugin/config contracts. If that checkout is unavailable, report the missing evidence rather than guessing; do not modify the backend unless requested.
+- Reuse `apiClient` from `src/services/api/client.ts` for Management API requests through domain modules. It centralizes the API prefix, bearer authentication, error normalization, and response-header handling. Avoid bypassing it with ad hoc requests in components.
+- Preserve the client's event integration: `unauthorized` handles 401s, `server-version-update` carries version/build metadata, and `server-plugin-support-update` carries plugin capability information. Keep plugin routes gated by backend support.
+- Normalize backend fields on read and serialize on write in the API layer; consult `transformers.ts` and the relevant domain module. Keep raw backend field-name handling out of ordinary UI components.
+- `useConfigStore.fetchConfig(forceRefresh?: boolean)` uses a full-config TTL cache and in-flight request deduplication, not section-based fetching. Reuse it where appropriate and invalidate/update caches after mutations using existing store actions.
+- Preserve stale-request guards and cache cleanup when switching connections or logging out. Old asynchronous responses must not overwrite the new session's state.
+- In `src/features/authFiles/`, keep credential status changes in `statusActions.ts` and credential refreshes in `refreshActions.ts`. Global model catalog sync belongs in `modelCatalogSync.ts`; it is not a credential refresh.
+- Use `routingApi.applyPlan` in `src/services/api/routing.ts` for routing board saves. It writes credentials individually, then builds a single config patch against a fresh document. A save is not atomic: distinguish applied, failed, and unattempted changes.
+- Provider UI capabilities live in `src/features/providers/descriptors.ts`; `adapters.ts` maps provider configs to the shared resource model. Extend these existing abstractions rather than scattering provider-specific conditionals across components.
 
----
+## Coding Style & UI Conventions
 
-## 3. Concurrency & Locking
+Use 2-space indentation, semicolons, single quotes, ES5 trailing commas, and 100-character line width. Prefer typed React components and `unknown` with narrowing for untrusted data; avoid introducing `any` unless an unavoidable boundary requires it. Use the `@/` alias for `src` imports.
 
-### 3.1 Lock Hierarchy
-To prevent deadlocks, locks must be acquired strictly in this order. Acquiring out-of-order is strictly forbidden:
-1. `BrowserEngine.management_lock` (Global orchestration)
-2. `ProviderSession.init_lock` (Session setup/recovery)
-3. `ProviderSession._cleanup_lock` (Serialized session cleanup)
-4. `ProviderSession.registry_lock` (Synchronous registry mutations only)
-5. `PersistentTab._lock` (Individual tab operations)
+Component files use PascalCase, hooks use `useName`, and API modules use domain names such as `oauth.ts`. SCSS Modules sit beside their page or component as `Name.module.scss`. Vite automatically injects `src/styles/variables.scss` into SCSS; new modules do not need to import it again. Reuse shared components from `src/components/ui/` and existing theme tokens before adding new primitives or hard-coded colors.
 
-**Discipline**: `registry_lock` must NEVER be held across `await` points or long-running Playwright operations. `close_resources()` must not acquire `init_lock`; no production `init_lock` → `management_lock` path exists. Violating this scope discipline risks global request starvation.
+Keep user-facing text in i18n. Preserve keyboard interaction, accessible names, focus behavior, and reduced-motion handling when modifying interactive UI. For motion, reuse the timing tokens in `src/styles/themes.scss` (`--ease-out-strong`, `--dur-press`, `--dur-hover`) and the helpers in `src/hooks/motion.ts` (`prefersReducedMotion`, `useRevealOnScroll`, `useRevealGroup`, `useCountUp`) instead of ad hoc durations and easings.
 
-### 3.2 Semaphore & Lease Semantics
-- **Exclusivity**: Active browser operations require a valid lease on a `PersistentTab`.
-- **Mandatory Shielding**: Resource release (locks, permits, registry entries) must be performed via `asyncio.shield` to guarantee completion during request cancellation.
-- **Idempotency & Best-Effort**: Cleanup paths and `ManagedPage.close()` must be idempotent and best-effort. Failures in one step must not block subsequent resource release.
+## Testing & Verification
 
----
+Tests are centralized under `tests/` as `*.test.ts` and use `bun:test`; shared fixtures live in `tests/fixtures/` and helpers in `tests/helpers/`. Existing suites cover pure logic, React server-side static rendering via `renderToStaticMarkup`, and source/contract checks. There is no configured browser DOM test harness; static markup tests do not verify browser interactions. Test observable behavior rather than matching implementation text. For example, `tests/authFileRefreshActions.test.ts` exercises refresh actions without mounting a component. Extend a nearby suite before adding overlapping coverage.
 
-## 4. Provider & Streaming Contracts
+For code changes, add or update relevant regression tests, run focused tests while iterating, and run `bun run verify` before handoff. For UI changes, also verify the affected route in a browser and include screenshots or notes. Report commands actually run, failures, and anything not verified; if a backend or browser is unavailable, state the limitation explicitly. Documentation-only changes can be checked with diff/content validation instead of a full build.
 
-### 4.1 Required Hooks
-Providers must implement:
-- **Initialization**: Call `session.acquire_lease()` and register lifecycle listeners.
-- **Observer Injection**: Inject stream extraction scripts and wait for the `ready` signal.
-- **Hardened Submission**: Use the adapter to submit prompts and wait for authoritative bridge signals.
-- **Mandatory Cleanup**: Execute the deterministic teardown sequence in a `finally` block.
+## Security
 
-### 4.2 Streaming Invariants
-- **Rewrite-Resilience**: Normalizers must calculate text suffixes to prevent duplicate SSE output during re-renders.
-- **Ordered Processing**: Bridge events for a single `request_id` must be processed in strict FIFO order.
-- **Failure Isolation**: Bounded queue overflow or request-level errors result in terminal request failure but must not poison the broader `ProviderSession`.
-- **Bridge Cleanup**: Request-scoped bridge state MUST be deterministically removed after stream termination.
-- **Post-Header Terminal Streams**: Expected terminal conditions (`BrowserDisconnectedError`, `BrowserShuttingDownError`, `BrowserGenerationMismatchError`, `QueueOverflowError`, `ConversationBusyError`) must be handled inside the stream iterator after SSE headers are sent; do not let them escape to ASGI or emit `[DONE]` for terminal truncation.
+Never commit real management keys, provider credentials, auth files, or other secrets; redact them from logs, screenshots, and test fixtures. Management keys are entered at runtime and persisted according to the remember-password setting. `src/services/storage/secureStorage.ts` provides reversible obfuscation, not encryption or a security boundary. Do not weaken authentication, plugin trust checks, or session isolation for convenience.
 
----
+## Commits & Guidance Maintenance
 
-## 5. Failure & Recovery Boundaries
+Use Conventional Commits, such as `feat(providers): add a provider` or `fix(auth-files): preserve disabled actions`. Keep changes focused. Pull requests should include a summary, linked issue when applicable, backend version/reproduction details for integration work, UI screenshots or notes when relevant, and verification results.
 
-- **Self-Healing (Recoverable)**: Transient transport or UI errors (timeouts, selector fails) trigger session-scoped recovery. Providers identify and escalate these conditions; `ProviderSession` executes the authoritative recovery.
-- **Terminal Shutdown (Non-Recoverable)**: Manual window closure or global disconnect triggers irreversible engine shutdown via `BrowserEngine`; application shutdown intent suppresses duplicate crash orchestration while still terminating active browser operations.
-- **Window Liveness**: `browser.is_connected()` is NOT an authoritative signal for visible window liveness. Runtime components MUST verify `keepalive_page.is_closed()`.
-- **Poisoned Pages**: Crashed or corrupted tabs are permanently invalidated and never reused.
-
----
-
-## 6. Runtime Contract Map
-
-Authoritative technical invariants and behavioral guarantees are codified in the following specifications. **If any summary in this guide conflicts with a detailed contract document, the contract document takes precedence.**
-
-- **[Concurrency Model](docs/specs/concurrency-model.md)**: Governs lock hierarchy, semaphore ownership, lease invalidation, cancellation safety, and background loop authority.
-- **[Browser Runtime Architecture](docs/specs/browser-runtime-architecture.md)**: Governs engine state machine, BrowserRuntime launch mechanics boundary, zombie Chromium/window liveness, and terminal browser cleanup.
-- **[Lifecycle and Recovery](docs/specs/lifecycle-and-recovery.md)**: Governs engine state machine, terminal shutdown invariants, generation rollover semantics, and authoritative recovery boundaries.
-- **[Provider Contract](docs/specs/provider-contract.md)**: Governs provider adapter responsibilities, page poisoning rules, page ownership boundaries, and escalation semantics.
-- **[Streaming Pipeline](docs/specs/streaming-pipeline.md)**: Governs SSE ordering guarantees, rewrite-resilient normalization, bridge callback lifecycle, and queue overflow semantics.
-- **[Error Policy](docs/specs/error-policy.md)**: Governs runtime error semantics, classification boundaries, authoritative recovery, and cancellation-safe cleanup.
-- **[API Contract](docs/specs/api-contract.md)**: Governs authoritative API contracts, endpoint classifications (Primary vs Legacy), persistence guarantees, and compatibility boundaries.
-- **[Architecture Overview](docs/specs/runtime-architecture-overview.md)**: High-level strategic vision, architectural principles, component relationships, and strategic roadmap.
-- **[Docker Deployment Model](docs/specs/docker-deployment.md)**: Governs the containerized execution environment, environment orchestration, and volume persistence policies.
-
----
-
-## 7. AI Agent Rules (Mandatory Compliance)
-
-AI Agents working on this runtime MUST adhere to these strict constraints:
-
-1.  **Never Bypass ManagedPage**: Raw Playwright page lifecycle management or manual semaphore handling is forbidden.
-2.  **No Resurrection**: Never attempt to re-initialize or "self-heal" after `is_shutting_down` is set; the active engine lifecycle cannot be resurrected.
-3.  **Strict Generation Invalidation**: Always invalidate all context references, `PersistentTab` objects, and active leases on generation mismatch; never attempt reuse of stale pages.
-4.  **No Lock-Order Violations**: Adhere to the five-level lock hierarchy (`management_lock` -> `init_lock` -> `_cleanup_lock` -> `registry_lock` -> `PersistentTab._lock`); never `await` under `registry_lock`.
-5.  **Never Reuse Poisoned Pages**: Invalidation of crashed or corrupted tabs is terminal and irreversible.
-6.  **No Orphan Tasks**: Ensure all async tasks are tracked, request-scoped, and cleaned up during teardown.
-7.  **Fail Fast**: Raise `RuntimeError` immediately if liveness invariants are violated or terminal shutdown is in progress.
-8.  **Lease Ownership**: Verify lease validity before every lease-sensitive operation, tab mutation, or release.
-
----
-
-## 8. Development & Operations
-
-### 8.1 Key Directory Structure
-- `src/app/server.py`: Application server lifecycle, Uvicorn configuration, signal handling, and graceful shutdown orchestration.
-- `src/run.py`: Minimal process entry point that delegates to `app.server` and handles bootstrap `KeyboardInterrupt`.
-- `src/app/services/browser/`: Core engine, session, and tab management.
-- `src/app/services/browser/runtime/`: Browser launch mechanics (`BrowserRuntime`, `PlaywrightChromiumRuntime`, `create_browser_runtime()`).
-- `src/app/services/providers/`: Provider-specific implementation logic.
-- `docs/`: authoritative runtime contracts (normative specs).
-
-### 8.2 Release & Update Contract
-- Every deploy-worthy merge to `master` MUST bump `[project].version` in `pyproject.toml`.
-- The updater compares local and remote `[project].version`; matching versions intentionally produce a no-op.
-- A deploy-worthy code change without a version bump will not be installed by the updater.
-
-### 8.3 Core Commands
-- **Run Server**: `poetry run python src/run.py`
-- **Modern Auth**: `curl -X POST http://localhost:6969/v1/auth/login` (Recommended setup)
-- **Run Tests**: `PYTHONPATH=src pytest`
+Maintain shared repository guidance in `AGENTS.md`. When updating it, synchronize the local `CLAUDE.md` to identical content if present; `CLAUDE.md` is currently ignored and untracked, so shared guidance must not depend on it. Keep guidance aligned with source and configuration rather than duplicating long implementation details.
