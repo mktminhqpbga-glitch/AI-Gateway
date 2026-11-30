@@ -43,6 +43,20 @@ export default defineConfig({
       removeViteModuleLoader: true
     })
   ],
+  // Local preview runs separately from the CLIProxyAPI server. Forward API
+  // requests rather than returning the preview HTML for unknown API paths.
+  preview: {
+    proxy: {
+      '/v8/management': {
+        target: process.env.CLI_PROXY_BACKEND_URL || 'http://127.0.0.1:8317',
+        changeOrigin: false
+      },
+      '/v1': {
+        target: process.env.CLI_PROXY_BACKEND_URL || 'http://127.0.0.1:8317',
+        changeOrigin: false
+      }
+    }
+  },
   define: {
     __APP_VERSION__: JSON.stringify(getVersion())
   },
