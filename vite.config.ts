@@ -47,6 +47,10 @@ export default defineConfig({
   // requests rather than returning the preview HTML for unknown API paths.
   preview: {
     proxy: {
+      '/v0/management/tenants': {
+        target: process.env.CLI_PROXY_BACKEND_URL || 'http://127.0.0.1:8317',
+        changeOrigin: false
+      },
       '/v8/management': {
         target: process.env.CLI_PROXY_BACKEND_URL || 'http://127.0.0.1:8317',
         changeOrigin: false
