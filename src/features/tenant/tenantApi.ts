@@ -11,8 +11,23 @@ export class TenantApiError extends Error {
   }
 }
 
+/** The standalone local CPAMC preview on 6969 is not the CLI backend. */
+export function resolveTenantOrigin(configuredBase: string, pageOrigin: string): string {
+  const base = normalizeApiBase(configuredBase || pageOrigin);
+  if (!base) return '';
+  const url = new URL(base);
+  const page = new URL(pageOrigin);
+  const local = ['localhost', '127.0.0.1', '[::1]'];
+  if (local.includes(url.hostname) && local.includes(page.hostname) &&
+      url.port === '6969' && page.port === '6969') {
+    url.port = '8317';
+    return url.origin;
+  }
+  return url.origin;
+}
+
 function apiOrigin(): string {
-  const base = normalizeApiBase(useAuthStore.getState().apiBase);
+  const base = resolveTenantOrigin(useAuthStore.getState().apiBase, window.location.origin);
   if (!base) throw new TenantApiError('Chưa có địa chỉ CLIProxyAPI. Hãy đăng nhập lại.', 0);
   return base;
 }
@@ -21,7 +36,8 @@ export async function tenantRequest<T>(path: string, method = 'GET', data?: unkn
   const { managementKey } = useAuthStore.getState();
   if (!managementKey) throw new TenantApiError('Thiếu Management Key. Hãy đăng nhập lại.', 401);
   if (!path.startsWith('/') || path.startsWith('//')) throw new Error('Đường dẫn không hợp lệ');
-  const response = await fetch(`${apiOrigin()}${TENANT_ADMIN_PREFIX}${path}`, {
+  const endpoint = `${apiOrigin()}${TENANT_ADMIN_PREFIX}${path}`;
+  const response = await fetch(endpoint, {
     method,
     cache: 'no-store',
     headers: {
@@ -36,12 +52,12 @@ export async function tenantRequest<T>(path: string, method = 'GET', data?: unkn
     const error = (payload && typeof payload === 'object' && 'error' in payload) ?
       (payload as { error?: { message?: string } }).error?.message : undefined;
     const explanation = response.status === 404
-      ? 'CLIProxyAPI chưa có tuyến quản trị đa khách hàng tại /v0/management/tenants. Hãy kiểm tra phiên bản CLI đang chạy.'
+      ? `Không tìm thấy tuyến quản trị đa khách hàng (HTTP 404): ${endpoint}. Hãy kiểm tra cổng và phiên bản CLI.`
       : response.status === 401 || response.status === 403
         ? 'Management Key không có quyền truy cập. Hãy đăng nhập lại hoặc kiểm tra khóa quản trị.'
         : error || `Yêu cầu thất bại (HTTP ${response.status}).`;
     throw new TenantApiError(explanation, response.status);
   }
-  if (!contentType.includes('application/json')) throw new TenantApiError('Máy chủ trả dữ liệu không phải JSON. Hãy kiểm tra URL backend.', 502);
+  if (!contentType.includes('application/json')) throw new TenantApiError(`Máy chủ trả ${contentType || 'nội dung không xác định'} thay vì JSON tại ${endpoint}. Kiểm tra cấu hình proxy và CLI backend.`, 502);
   return payload as T;
 }
