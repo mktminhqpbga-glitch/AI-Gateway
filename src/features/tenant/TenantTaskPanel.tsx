@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { tenantRequest } from './tenantApi';
 import styles from './TenantTaskPanel.module.scss';
 
@@ -29,9 +29,19 @@ const states: Record<string, string> = {
   settled_no_result: 'Đã tính phí · thiếu kết quả',
 };
 const copy = (value: string) => void navigator.clipboard.writeText(value);
-export function TenantTaskPanel({ tasks, users, keys }: { tasks: Task[]; users: User[]; keys: Key[] }) {
+const safeURL = (value: unknown) => {
+  if (typeof value !== 'string') return '';
+  try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) ? u.href : ''; }
+  catch { return ''; }
+};
+export function TenantTaskPanel({ users, keys, initialUser = '' }: { users: User[]; keys: Key[]; initialUser?: string }) {
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [total, setTotal] = useState(0);
+  const [counts, setCounts] = useState<{total:number;queued:number;running:number;completed:number;failed:number;unknown:number}|null>(null);
+  const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState('');
   const [search, setSearch] = useState('');
-  const [user, setUser] = useState('');
+  const [user, setUser] = useState(initialUser);
   const [key, setKey] = useState('');
   const [status, setStatus] = useState('');
   const [kind, setKind] = useState('');
@@ -39,13 +49,26 @@ export function TenantTaskPanel({ tasks, users, keys }: { tasks: Task[]; users: 
   const [detail, setDetail] = useState<Task | null>(null);
   const [detailError, setDetailError] = useState('');
   const [detailLoading, setDetailLoading] = useState(false);
-  const filtered = useMemo(() => tasks.filter((task) => {
-    const query = search.toLowerCase();
-    return (!user || task.user_id === user) && (!key || task.key_id === key) &&
-      (!status || task.status === status) && (!kind || task.type === kind) &&
-      (!query || [task.id, task.model, task.provider, task.upstream_task_id].some((v) => (v || '').toLowerCase().includes(query)));
-  }), [tasks, user, key, status, kind, search]);
-  const selected = filtered.slice(page * 25, (page + 1) * 25);
+  useEffect(() => { setUser(initialUser);setPage(0); }, [initialUser]);
+  const load = useCallback(async () => {
+    setLoading(true);setListError('');
+    const params=new URLSearchParams({limit:'25',offset:String(page*25)});
+    if(user)params.set('user_id',user);
+    if(key)params.set('key_id',key);
+    if(status)params.set('status',status);
+    if(kind)params.set('kind',kind);
+    if(search.trim())params.set('query',search.trim());
+    try{
+      const [pageData,overview]=await Promise.all([
+        tenantRequest<{data:Task[];total:number}>(`/tasks?${params.toString()}`),
+        tenantRequest<{total:number;queued:number;running:number;completed:number;failed:number;unknown:number}>('/task-summary'),
+      ]);
+      setTasks(pageData.data||[]);setTotal(pageData.total||0);setCounts(overview);
+    }catch(e){setListError(e instanceof Error?e.message:String(e));setTasks([]);setTotal(0)}
+    finally{setLoading(false)}
+  },[page,user,key,status,kind,search]);
+  useEffect(()=>{void load()},[load]);
+  const selected=tasks;
   const open = async (taskId: string) => {
     setDetailLoading(true);
     setDetailError('');
@@ -71,13 +94,18 @@ export function TenantTaskPanel({ tasks, users, keys }: { tasks: Task[]; users: 
   const imageData = Array.isArray(outputObject?.data)
     ? (outputObject.data as { b64_json?: unknown; url?: unknown }[]).filter((item) => typeof item.b64_json === 'string').slice(0, 4)
     : [];
+  const imageURLs = Array.isArray(outputObject?.data) ?
+    (outputObject.data as {url?: unknown}[]).map(item => safeURL(item.url)).filter(Boolean).slice(0, 8) : [];
+  const videoObject = outputObject?.video && typeof outputObject.video === 'object' ? outputObject.video as Record<string, unknown> : null;
+  const resultObject = outputObject?.result && typeof outputObject.result === 'object' ? outputObject.result as Record<string, unknown> : null;
+  const videoURL = safeURL(outputObject?.url) || safeURL(videoObject?.url) || safeURL(resultObject?.url);
   return <div className={styles.root}>
     <div className={styles.summary}>{[
-      ['Tổng tác vụ', tasks.length], ['Đang chờ', tasks.filter((task) => task.status === 'queued').length],
-      ['Đang xử lý', tasks.filter((task) => task.status === 'running').length],
-      ['Hoàn tất', tasks.filter((task) => task.status === 'completed').length],
-      ['Thất bại', tasks.filter((task) => task.status === 'failed').length],
-      ['Cần đối soát', tasks.filter((task) => ['unknown', 'resuming'].includes(task.status)).length],
+      ['Tổng tác vụ', counts?.total ?? '—'], ['Đang chờ', counts?.queued ?? '—'],
+      ['Đang xử lý', counts?.running ?? '—'],
+      ['Hoàn tất', counts?.completed ?? '—'],
+      ['Thất bại', counts?.failed ?? '—'],
+      ['Cần đối soát', counts?.unknown ?? '—'],
     ].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
     <section className={styles.panel}>
       <div className={styles.filter}>
@@ -87,7 +115,10 @@ export function TenantTaskPanel({ tasks, users, keys }: { tasks: Task[]; users: 
         <label>Loại<select value={kind} onChange={(event) => { setKind(event.target.value); setPage(0); }}><option value="">Tất cả</option><option value="text">Văn bản</option><option value="image">Ảnh</option><option value="video">Video</option></select></label>
         <label>Trạng thái<select value={status} onChange={(event) => { setStatus(event.target.value); setPage(0); }}><option value="">Tất cả</option>{Object.entries(states).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       </div>
-      <p className={styles.hint}>Đang hiển thị lịch sử native tenant do CLI trả về (tối đa 500 tác vụ gần nhất). Không tự tạo tiến độ giả nếu upstream không cung cấp.</p>
+      <p className={styles.hint}>Kho tác vụ của tất cả tài khoản API tenant, phân trang từ CLI. Tác vụ của API legacy ngoài tenant chưa được ghi vào kho này.</p>
+      <button className="btn btn-secondary" type="button" disabled={loading} onClick={()=>void load()}>Làm mới kho tác vụ</button>
+      {loading&&<p role="status">Đang tải tác vụ…</p>}
+      {listError&&<p role="alert" className={styles.error}>{listError}</p>}
       <div className={styles.scroll}><table><thead><tr><th>Tác vụ</th><th>Khách hàng</th><th>API Key</th><th>Model / Provider</th><th>Loại</th><th>Trạng thái</th><th>Credit</th><th>Thời điểm</th><th></th></tr></thead><tbody>{selected.map((task) => <tr key={task.id}>
         <td><code title={task.id}>{task.id.slice(0, 12)}</code></td>
         <td>{users.find((item) => item.id === task.user_id)?.name || task.user_id || '—'}</td>
@@ -99,7 +130,7 @@ export function TenantTaskPanel({ tasks, users, keys }: { tasks: Task[]; users: 
         <td>{new Date(task.created_at).toLocaleString('vi-VN')}</td>
         <td><button onClick={() => void open(task.id)}>Chi tiết</button></td>
       </tr>)}{selected.length === 0 && <tr><td colSpan={9}>Không có tác vụ phù hợp.</td></tr>}</tbody></table></div>
-      <div className={styles.pagination}><span>{filtered.length} tác vụ phù hợp</span><button disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Trước</button><button disabled={(page + 1) * 25 >= filtered.length} onClick={() => setPage((p) => p + 1)}>Tiếp</button></div>
+      <div className={styles.pagination}><span>{total} tác vụ phù hợp</span><button disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Trước</button><button disabled={(page + 1) * 25 >= total} onClick={() => setPage((p) => p + 1)}>Tiếp</button></div>
     </section>
     {(detail || detailLoading || detailError) && <section className={styles.panel}>
       <div className={styles.detailHeading}><h2>Chi tiết tác vụ</h2><button onClick={() => { setDetail(null); setDetailError(''); }}>Đóng</button></div>
@@ -115,7 +146,9 @@ export function TenantTaskPanel({ tasks, users, keys }: { tasks: Task[]; users: 
         {detail.error && <p role="alert" className={styles.error}>{detail.error}</p>}
         {typeof textResult === 'string' && <section><h3>Kết quả văn bản</h3><pre>{textResult}</pre><button onClick={() => copy(textResult)}>Sao chép nội dung</button></section>}
         {imageData.length > 0 && <section><h3>Kết quả ảnh</h3><div className={styles.images}>{imageData.map((item, index) => <img key={index} alt={`Ảnh kết quả ${index + 1}`} src={`data:image/png;base64,${item.b64_json}`} />)}</div></section>}
-        {!textResult && imageData.length === 0 && <p className={styles.hint}>Không có nội dung xem trước đã được lưu hoặc định dạng kết quả chưa có trình xem tương ứng. Không tải lại tác vụ upstream.</p>}
+        {imageURLs.length > 0 && <section><h3>Ảnh kết quả</h3><div className={styles.images}>{imageURLs.map((url,index) => <a key={index} href={url} target="_blank" rel="noopener noreferrer"><img loading="lazy" src={url} alt={`Ảnh kết quả ${index + 1}`}/></a>)}</div></section>}
+        {videoURL && <section><h3>Video kết quả</h3><video controls preload="metadata" src={videoURL} style={{maxWidth:'100%',maxHeight:460}}/><p><a href={videoURL} target="_blank" rel="noopener noreferrer">Mở video kết quả</a></p></section>}
+        {!textResult && imageData.length === 0 && imageURLs.length === 0 && !videoURL && <p className={styles.hint}>Không có nội dung xem trước đã được lưu hoặc định dạng kết quả chưa có trình xem tương ứng. Không tải lại tác vụ upstream.</p>}
       </>}
     </section>}
   </div>;
