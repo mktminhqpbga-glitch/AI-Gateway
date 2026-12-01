@@ -26,6 +26,7 @@ type Key = { id: string; name?: string; prefix: string; user_id: string };
 const states: Record<string, string> = {
   queued: 'Đang chờ', running: 'Đang xử lý', completed: 'Hoàn tất', succeeded: 'Hoàn tất',
   failed: 'Thất bại', cancelled: 'Đã hủy', resuming: 'Cần đối soát', unknown: 'Cần đối soát',
+  settled_no_result: 'Đã tính phí · thiếu kết quả',
 };
 const copy = (value: string) => void navigator.clipboard.writeText(value);
 export function TenantTaskPanel({ tasks, users, keys }: { tasks: Task[]; users: User[]; keys: Key[] }) {
