@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/redis/go-redis/v9/maintnotifications"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 )
 
@@ -43,6 +44,11 @@ func TestRedisOptionsSnapshotPreservesTLSAndTimeouts(t *testing.T) {
 			client.mu.Lock()
 			options, tlsSettings := client.redisOptionsSnapshotLocked(test.address)
 			client.mu.Unlock()
+			if options.MaintNotificationsConfig == nil ||
+				options.MaintNotificationsConfig.Mode != maintnotifications.ModeDisabled ||
+				options.MaintNotificationsConfig.EndpointType != maintnotifications.EndpointTypeNone {
+				t.Fatal("Home client construction must keep endpoint selection local")
+			}
 			if options.TLSConfig != nil || options.Dialer != nil {
 				t.Fatal("snapshot loaded certificates or installed a client-bound dialer")
 			}

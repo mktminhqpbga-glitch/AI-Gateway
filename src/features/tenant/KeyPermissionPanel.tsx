@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { copyToClipboard } from '@/utils/clipboard';
+import { useNotificationStore } from '@/stores/useNotificationStore';
 import { tenantRequest } from './tenantApi';
 import styles from './KeyPermissionPanel.module.scss';
 
@@ -50,6 +53,12 @@ export function KeyPermissionPanel({
   keys: TenantKey[];
   onChanged: () => Promise<void>;
 }) {
+  const { t } = useTranslation();
+  const showNotification = useNotificationStore((state) => state.showNotification);
+  const copyKey = async (value: string) => {
+    const copied = await copyToClipboard(value);
+    showNotification(t(copied ? 'tenant_ui.copied' : 'notification.copy_failed'), copied ? 'success' : 'error');
+  };
   const [mode, setMode] = useState<'new' | 'edit'>('new');
   const [userId, setUserId] = useState('');
   const [keyId, setKeyId] = useState('');
@@ -251,7 +260,7 @@ export function KeyPermissionPanel({
         {error && <p className={styles.error} role="alert">{error}</p>}
         {notice && <p className={styles.notice} role="status">{notice}</p>}
         {secret && <div className={styles.secret}><strong>Khóa bí mật</strong><code>{secret}</code>
-          <button type="button" className="btn btn-secondary" onClick={() => void navigator.clipboard.writeText(secret)}>Sao chép API Key</button>
+          <button type="button" className="btn btn-secondary" onClick={() => void copyKey(secret)}>Sao chép API Key</button>
           <button type="button" className="btn btn-secondary" onClick={() => setSecret('')}>Ẩn khóa</button>
         </div>}
       </form>

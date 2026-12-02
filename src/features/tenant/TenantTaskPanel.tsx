@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { copyToClipboard } from '@/utils/clipboard';
+import { useNotificationStore } from '@/stores/useNotificationStore';
 import { tenantRequest } from './tenantApi';
 import styles from './TenantTaskPanel.module.scss';
 
@@ -35,7 +37,6 @@ const states: Record<string, string> = {
   failed: 'Thất bại', cancelled: 'Đã hủy', resuming: 'Cần đối soát', unknown: 'Cần đối soát',
   settled_no_result: 'Đã tính phí · thiếu kết quả',
 };
-const copy = (value: string) => void navigator.clipboard.writeText(value);
 const safeURL = (value: unknown) => {
   if (typeof value !== 'string') return '';
   try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) ? u.href : ''; }
@@ -43,6 +44,11 @@ const safeURL = (value: unknown) => {
 };
 export function TenantTaskPanel({ users, keys, initialUser = '', openLogs }: { users: User[]; keys: Key[]; initialUser?: string; openLogs: () => void }) {
   const { t } = useTranslation();
+  const showNotification = useNotificationStore((state) => state.showNotification);
+  const copy = async (value: string) => {
+    const copied = await copyToClipboard(value);
+    showNotification(t(copied ? 'tenant_ui.copied' : 'notification.copy_failed'), copied ? 'success' : 'error');
+  };
   const [order, setOrder] = useState('asc');
   const [storage, setStorage] = useState<{bytes:number;limit_bytes:number;retention_days:number;active_bytes:number}>();
   const [tasks, setTasks] = useState<Task[]>([]);

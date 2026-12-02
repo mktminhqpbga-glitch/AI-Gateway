@@ -583,7 +583,12 @@ func (c *Client) redisOptionsSnapshotLocked(addr string) (*redis.Options, config
 			writeTimeout = c.cmdOptions.WriteTimeout
 		}
 	}
+	// Home owns cluster routing. Pin the maintenance endpoint policy so
+	// client construction stays local while holding the client lock.
 	options := &redis.Options{
+		MaintNotificationsConfig: &maintnotifications.Config{
+			Mode: maintnotifications.ModeDisabled, EndpointType: maintnotifications.EndpointTypeNone,
+		},
 		Addr:                  addr,
 		DialTimeout:           dialTimeout,
 		ReadTimeout:           readTimeout,
@@ -1727,7 +1732,9 @@ func newPluginSyncCommandClient(ctx context.Context, template *redis.Options) *r
 	if options == nil {
 		return nil
 	}
-	options.MaintNotificationsConfig = &maintnotifications.Config{Mode: maintnotifications.ModeDisabled}
+	options.MaintNotificationsConfig = &maintnotifications.Config{
+		Mode: maintnotifications.ModeDisabled, EndpointType: maintnotifications.EndpointTypeNone,
+	}
 	baseDialer := options.Dialer
 	if baseDialer == nil {
 		baseDialer = pluginSyncDialer(options)
