@@ -201,3 +201,25 @@ Use a trusted device or dedicated browser profile. Enable remote management only
 [CLI Proxy API](https://github.com/router-for-me/CLIProxyAPI) · [Report an issue](https://github.com/router-for-me/Cli-Proxy-API-Management-Center/issues) · [MIT License](LICENSE)
 
 </div>
+
+### Test kết nối và lưu trữ tác vụ
+
+Trong **Khách hàng & API → Test kết nối**, chạy kiểm tra quyền quản trị, danh mục
+model và kho tác vụ. Nút test AI gửi một yêu cầu văn bản thật qua tuyến model
+đang chọn và có thể phát sinh phí nhà cung cấp.
+
+Kho tác vụ hiển thị thẻ cố định, phân trang và sắp xếp từ cũ đến mới hoặc ngược
+lại. Chi tiết gồm yêu cầu gốc, kết quả, lịch sử trạng thái và những lần gửi HTTP
+được transport ghi nhận. Dấu gửi gồm URL đã bỏ thông tin xác thực và query,
+HTTP status và JSON gửi đi khi transport cung cấp bản đọc lại, tối đa 1 MB mỗi
+lần và 20 lần gửi gần nhất. Các trường khóa bí mật được che trong JSON.
+WebSocket sau bước bắt tay không cung cấp dấu nội dung frame qua transport này.
+
+Cứ mỗi phút và khi khởi động, hệ thống dọn nội dung tác vụ đã kết thúc quá
+72 giờ tính từ lúc tạo. Nếu tổng dữ liệu tác vụ đang lưu vượt 7.000.000.000
+byte, tác vụ đã kết thúc cũ nhất được dọn trước. Các tác vụ đang chạy hoặc cần
+đối soát được giữ lại. Biên nhận nhỏ dùng cho hạn mức và chống gửi trùng được
+giữ riêng trong bản ghi đã hết hạn. Nội dung đã dọn không xuất hiện trong danh
+sách kho. Chỉ số dung lượng tính theo bản ghi tác vụ chưa hết hạn, gồm request,
+result và trace. bbolt tái sử dụng các trang dữ liệu được giải phóng, tệp database
+đã cấp phát có thể giữ nguyên kích thước trên đĩa.

@@ -15,3 +15,13 @@
 .panel details summary{cursor:pointer;padding:10px 0;font-weight:600}
 
 .timeline{padding-left:23px;display:grid;gap:13px;margin:14px 0}.timeline li{padding-left:10px;font-size:13px}.timeline time{display:block;color:var(--text-secondary);font-size:12px;margin-bottom:4px}
+
+.taskGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 12px; }
+.taskCard { height: 248px; box-sizing: border-box; min-width: 0; padding: 16px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--bg-primary); display: flex; flex-direction: column; }
+.taskCard h3 { margin: 12px 0 10px; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cardTop { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; }
+.cardTop .status { white-space: nowrap; max-width: 65%; overflow: hidden; text-overflow: ellipsis; }
+.cardMeta { display: grid; gap: 5px; font-size: 12px; color: var(--text-secondary); }
+.cardMeta > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.taskCard footer { margin-top: auto; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
+.taskCard button { min-height: 36px; padding: 6px 12px; }

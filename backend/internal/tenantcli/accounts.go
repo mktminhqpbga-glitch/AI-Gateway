@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/MoeForge/moego/json"
 	bolt "go.etcd.io/bbolt"
@@ -159,6 +160,7 @@ func (s *Store) CreateAccount(req AccountCreateRequest) (AccountCreated, error) 
 }
 
 type TaskFilter struct {
+	Order  string
 	UserID string
 	KeyID  string
 	Kind   string
@@ -187,7 +189,7 @@ func (s *Store) TaskOverview(userID string) (TaskSummary, error) {
 			if e := json.Unmarshal(value, &j); e != nil {
 				return e
 			}
-			if userID != "" && j.UserID != userID {
+			if j.ArchiveExpired || userID != "" && j.UserID != userID {
 				return nil
 			}
 			out.Total++
@@ -217,7 +219,7 @@ func (s *Store) TaskOverview(userID string) (TaskSummary, error) {
 	return out, err
 }
 func (s *Store) QueryTasks(filter TaskFilter) ([]Job, int, error) {
-	if filter.Limit < 1 || filter.Limit > 100 || filter.Offset < 0 || filter.Offset > 1000000 {
+	if (filter.Order != "" && filter.Order != "asc" && filter.Order != "desc") || filter.Limit < 1 || filter.Limit > 100 || filter.Offset < 0 || filter.Offset > 1000000 {
 		return nil, 0, ErrInvalid
 	}
 	jobs := []Job{}
@@ -228,12 +230,14 @@ func (s *Store) QueryTasks(filter TaskFilter) ([]Job, int, error) {
 			if err := json.Unmarshal(value, &j); err != nil {
 				return err
 			}
-			if filter.UserID != "" && j.UserID != filter.UserID || filter.KeyID != "" && j.KeyID != filter.KeyID || filter.Kind != "" && j.Kind != filter.Kind || filter.Status != "" && j.Status != filter.Status {
+			if j.ArchiveExpired || filter.UserID != "" && j.UserID != filter.UserID || filter.KeyID != "" && j.KeyID != filter.KeyID || filter.Kind != "" && j.Kind != filter.Kind || filter.Status != "" && j.Status != filter.Status {
 				return nil
 			}
 			if query != "" && !strings.Contains(strings.ToLower(j.ID), query) && !strings.Contains(strings.ToLower(j.ModelID), query) && !strings.Contains(strings.ToLower(j.Snapshot.Provider), query) && !strings.Contains(strings.ToLower(j.UpstreamJobID), query) {
 				return nil
 			}
+			// Lists carry metadata only. Full content is loaded by GetJob.
+			j.Input, j.Output, j.Dispatches = nil, nil, nil
 			jobs = append(jobs, j)
 			return nil
 		})
@@ -241,7 +245,20 @@ func (s *Store) QueryTasks(filter TaskFilter) ([]Job, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	sort.Slice(jobs, func(i, j int) bool { return jobs[i].CreatedAt > jobs[j].CreatedAt })
+	sort.Slice(jobs, func(i, j int) bool {
+		left, _ := time.Parse(time.RFC3339Nano, jobs[i].CreatedAt)
+		right, _ := time.Parse(time.RFC3339Nano, jobs[j].CreatedAt)
+		if left.Equal(right) {
+			if filter.Order == "asc" {
+				return jobs[i].ID < jobs[j].ID
+			}
+			return jobs[i].ID > jobs[j].ID
+		}
+		if filter.Order == "asc" {
+			return left.Before(right)
+		}
+		return left.After(right)
+	})
 	total := len(jobs)
 	if filter.Offset >= total {
 		return []Job{}, total, nil

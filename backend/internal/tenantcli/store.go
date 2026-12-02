@@ -18,12 +18,13 @@ import (
 )
 
 var (
-	ErrUnauthorized = errors.New("API Key không hợp lệ")
-	ErrForbidden    = errors.New("Không được cấp quyền model")
-	ErrInvalid      = errors.New("Dữ liệu không hợp lệ")
-	ErrNotFound     = errors.New("Không tìm thấy tài nguyên")
-	ErrQuota        = errors.New("Vượt hạn mức")
-	ErrConflict     = errors.New("Xung đột dữ liệu")
+	ErrUnauthorized    = errors.New("API Key không hợp lệ")
+	ErrForbidden       = errors.New("Không được cấp quyền model")
+	ErrInvalid         = errors.New("Dữ liệu không hợp lệ")
+	ErrNotFound        = errors.New("Không tìm thấy tài nguyên")
+	ErrQuota           = errors.New("Vượt hạn mức")
+	ErrStorageCapacity = errors.New("Kho tác vụ đã đạt giới hạn 7 GB; hãy chờ hoàn tất hoặc đối soát tác vụ đang giữ dữ liệu")
+	ErrConflict        = errors.New("Xung đột dữ liệu")
 )
 
 type User struct {
@@ -78,30 +79,32 @@ type Price struct {
 	UnitPrice int64  `json:"unit_price"`
 }
 type Job struct {
-	ID            string          `json:"id"`
-	UserID        string          `json:"user_id"`
-	KeyID         string          `json:"key_id"`
-	ModelID       string          `json:"model"`
-	Kind          string          `json:"type"`
-	Action        string          `json:"action"`
-	PoolID        string          `json:"pool_id"`
-	Status        string          `json:"status"`
-	Idempotency   string          `json:"idempotency"`
-	PayloadHash   string          `json:"hash"`
-	Input         json.RawMessage `json:"input"`
-	Output        json.RawMessage `json:"output,omitempty"`
-	Error         string          `json:"error,omitempty"`
-	Snapshot      Model           `json:"snapshot"`
-	Reserved      int64           `json:"reserved_credits"`
-	Charged       int64           `json:"charged_credits"`
-	BilledUnits   int64           `json:"billed_units"`
-	UnitPrice     int64           `json:"unit_price"`
-	PriceUnit     string          `json:"pricing_unit"`
-	MaxUnits      int64           `json:"max_units"`
-	UpstreamJobID string          `json:"upstream_job_id,omitempty"`
-	CreatedAt     string          `json:"created_at"`
-	UpdatedAt     string          `json:"updated_at"`
-	Timeline      []JobTransition `json:"timeline,omitempty"`
+	ArchiveExpired bool            `json:"archive_expired,omitempty"`
+	Dispatches     []Dispatch      `json:"dispatches,omitempty"`
+	ID             string          `json:"id"`
+	UserID         string          `json:"user_id"`
+	KeyID          string          `json:"key_id"`
+	ModelID        string          `json:"model"`
+	Kind           string          `json:"type"`
+	Action         string          `json:"action"`
+	PoolID         string          `json:"pool_id"`
+	Status         string          `json:"status"`
+	Idempotency    string          `json:"idempotency"`
+	PayloadHash    string          `json:"hash"`
+	Input          json.RawMessage `json:"input"`
+	Output         json.RawMessage `json:"output,omitempty"`
+	Error          string          `json:"error,omitempty"`
+	Snapshot       Model           `json:"snapshot"`
+	Reserved       int64           `json:"reserved_credits"`
+	Charged        int64           `json:"charged_credits"`
+	BilledUnits    int64           `json:"billed_units"`
+	UnitPrice      int64           `json:"unit_price"`
+	PriceUnit      string          `json:"pricing_unit"`
+	MaxUnits       int64           `json:"max_units"`
+	UpstreamJobID  string          `json:"upstream_job_id,omitempty"`
+	CreatedAt      string          `json:"created_at"`
+	UpdatedAt      string          `json:"updated_at"`
+	Timeline       []JobTransition `json:"timeline,omitempty"`
 }
 type JobTransition struct {
 	At     string `json:"at"`
@@ -523,7 +526,7 @@ func (s *Store) Jobs(userID string) ([]Job, error) {
 	}
 	out := []Job{}
 	for _, j := range jobs {
-		if userID == "" || j.UserID == userID {
+		if !j.ArchiveExpired && (userID == "" || j.UserID == userID) {
 			out = append(out, j)
 		}
 	}
@@ -568,7 +571,7 @@ func (s *Store) JobsForKey(userID, keyID string) ([]Job, error) {
 			if err := json.Unmarshal(value, &job); err != nil {
 				return err
 			}
-			if job.UserID == userID && job.KeyID == keyID {
+			if !job.ArchiveExpired && job.UserID == userID && job.KeyID == keyID {
 				out = append(out, job)
 			}
 			return nil
@@ -648,10 +651,14 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 			return ErrInvalid
 		}
 		usedU, usedK := int64(0), int64(0)
+		var retainedBytes int64
 		e = tx.Bucket([]byte("jobs")).ForEach(func(k, v []byte) error {
 			var j Job
 			if e := json.Unmarshal(v, &j); e != nil {
 				return e
+			}
+			if !j.ArchiveExpired {
+				retainedBytes += int64(len(v))
 			}
 			if j.UserID != identity.User.ID || !strings.HasPrefix(j.CreatedAt, time.Now().UTC().Format("2006-01")) {
 				return nil
@@ -680,6 +687,13 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 		}
 		j := Job{ID: id(), UserID: identity.User.ID, KeyID: identity.Key.ID, ModelID: m.ID, Kind: kind, Action: action, PoolID: m.PoolID, Status: "queued", Idempotency: requestKey, PayloadHash: payloadHash, Input: input, Snapshot: m, Reserved: reserved, UnitPrice: m.PriceCredits, PriceUnit: m.PricingUnit, MaxUnits: m.MaxUnits, CreatedAt: timestamp(), UpdatedAt: timestamp()}
 		transition(&j, "queued")
+		raw, err := json.Marshal(j)
+		if err != nil {
+			return err
+		}
+		if retainedBytes+int64(len(raw)) > TaskStorageLimit {
+			return ErrStorageCapacity
+		}
 		if e = save(tx, "jobs", []byte(j.ID), j); e != nil {
 			return e
 		}

@@ -1,0 +1,77 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/MoeForge/moego/json"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+)
+
+type connectionProbeExecutor struct {
+	codexSearchCaptureExecutor
+	calls int
+}
+
+func (e *connectionProbeExecutor) Execute(_ context.Context, _ *auth.Auth, req coreexecutor.Request, _ coreexecutor.Options) (coreexecutor.Response, error) {
+	e.calls++
+	var body struct {
+		MaxTokens int  `json:"max_tokens"`
+		Stream    bool `json:"stream"`
+	}
+	if err := json.Unmarshal(req.Payload, &body); err != nil {
+		return coreexecutor.Response{}, err
+	}
+	return coreexecutor.Response{Payload: []byte(`{"choices":[{"message":{"role":"assistant","content":"OK"}}]}`)}, nil
+}
+func TestManagementConnectionProbeRequiresAuthAndUsesModelRouting(t *testing.T) {
+	t.Setenv("MANAGEMENT_PASSWORD", "test-management-key")
+	server := newTestServer(t)
+	executor := &connectionProbeExecutor{}
+	server.handlers.AuthManager.RegisterExecutor(executor)
+	const clientID = "connection-probe-test"
+	if _, err := server.handlers.AuthManager.Register(context.Background(), &auth.Auth{
+		ID: clientID, Provider: "codex", Status: auth.StatusActive, Metadata: map[string]any{"access_token": "fixture-token"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	models := registry.GetGlobalRegistry()
+	models.RegisterClient(clientID, "codex", []*registry.ModelInfo{{ID: "probe-text-model", OwnedBy: "openai"}})
+	t.Cleanup(func() { models.UnregisterClient(clientID) })
+	call := func(key, model string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v8/management/server/connection-test", strings.NewReader(`{"model":"`+model+`"}`))
+		req.RemoteAddr = "127.0.0.1:4567"
+		req.Header.Set("Content-Type", "application/json")
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		rec := httptest.NewRecorder()
+		server.engine.ServeHTTP(rec, req)
+		return rec
+	}
+	if got := call("", "probe-text-model"); got.Code != 401 {
+		t.Fatalf("unauthenticated HTTP %d", got.Code)
+	}
+	if got := call("test-management-key", "missing"); got.Code != 400 {
+		t.Fatalf("unknown model HTTP %d", got.Code)
+	}
+	if executor.calls != 0 {
+		t.Fatal("invalid request reached upstream")
+	}
+	rec := call("test-management-key", "probe-text-model")
+	var result struct {
+		OK     bool `json:"ok"`
+		Status int  `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != 200 || !result.OK || result.Status != 200 || executor.calls != 1 {
+		t.Fatalf("probe failed HTTP %d: %s", rec.Code, rec.Body.String())
+	}
+}

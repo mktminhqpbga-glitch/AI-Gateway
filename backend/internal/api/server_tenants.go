@@ -66,7 +66,8 @@ func (s *Server) setupTenantClientRoutes() {
 		}
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
+		traceCtx := store.TraceContext(ctx, job.ID)
+		req, err := http.NewRequestWithContext(traceCtx, http.MethodPost, path, bytes.NewReader(body))
 		if err != nil {
 			return nil, 0, "", err
 		}
@@ -215,6 +216,7 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			KeyID  string `form:"key_id"`
 			Kind   string `form:"kind"`
 			Status string `form:"status"`
+			Order  string `form:"order"`
 			Query  string `form:"query"`
 			Limit  int    `form:"limit"`
 			Offset int    `form:"offset"`
@@ -228,7 +230,7 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 		}
 		items, total, err := s.tenantAPI.Store.QueryTasks(tenantcli.TaskFilter{
 			UserID: filter.UserID, KeyID: filter.KeyID, Kind: filter.Kind,
-			Status: filter.Status, Query: filter.Query, Limit: filter.Limit, Offset: filter.Offset,
+			Order: filter.Order, Status: filter.Status, Query: filter.Query, Limit: filter.Limit, Offset: filter.Offset,
 		})
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

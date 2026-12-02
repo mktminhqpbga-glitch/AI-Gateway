@@ -12,6 +12,7 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/gin-gonic/gin"
+	log "github.com/sirupsen/logrus"
 )
 
 type Executor func(context.Context, Job) (json.RawMessage, int64, string, error)
@@ -43,6 +44,9 @@ func sendError(c *gin.Context, err error) {
 		message = err.Error()
 	case errors.Is(err, ErrNotFound):
 		code = http.StatusNotFound
+		message = err.Error()
+	case errors.Is(err, ErrStorageCapacity):
+		code = http.StatusInsufficientStorage
 		message = err.Error()
 	case errors.Is(err, ErrQuota):
 		code = http.StatusTooManyRequests
@@ -193,6 +197,14 @@ func (a *API) rateLimit(c *gin.Context) bool {
 	return true
 }
 func (a *API) AdminRoutes(g *gin.RouterGroup) {
+	g.GET("/task-storage", func(c *gin.Context) {
+		status, err := a.Store.TaskStorage()
+		if err != nil {
+			sendError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, status)
+	})
 	g.PUT("/users/:user", func(c *gin.Context) {
 		var body struct {
 			Name    string `json:"name"`
@@ -610,6 +622,9 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 		result["provider"] = job.Snapshot.Provider
 		result["upstream_task_id"] = job.UpstreamJobID
 		result["timeline"] = job.Timeline
+		result["dispatches"] = job.Dispatches
+		result["upstream_model"] = job.Snapshot.UpstreamModel
+		result["archive_expired"] = job.ArchiveExpired
 		// The original submitted body is visible only on the authenticated admin
 		// detail endpoint, never on customer responses or task list responses.
 		result["input"] = json.RawMessage(job.Input)
@@ -933,13 +948,23 @@ func (a *API) Schedule() {
 }
 func (a *API) Start() {
 	_ = a.Store.RestoreInterrupted()
+	cleanup := func() {
+		if err := a.Store.PruneTasks(time.Now().UTC(), TaskStorageLimit); err != nil {
+			log.WithError(err).Warn("tenant task cleanup failed")
+		}
+	}
+	cleanup()
 	go func() {
 		ticker := time.NewTicker(time.Millisecond * 300)
 		defer ticker.Stop()
+		retentionTicker := time.NewTicker(time.Minute)
+		defer retentionTicker.Stop()
 		for {
 			select {
 			case <-a.stopCh:
 				return
+			case <-retentionTicker.C:
+				cleanup()
 			case <-ticker.C:
 				a.Schedule()
 			}
@@ -955,7 +980,7 @@ func (a *API) Stop() {
 func publicJob(j Job) gin.H {
 	// Do not expose raw prompt, provider credentials, snapshot or idempotency hash.
 	return gin.H{"id": j.ID, "model": j.ModelID, "type": j.Kind, "action": j.Action, "status": j.Status,
-		"created_at": j.CreatedAt, "updated_at": j.UpdatedAt, "output": json.RawMessage(j.Output), "error": j.Error,
+		"archive_expired": j.ArchiveExpired, "created_at": j.CreatedAt, "updated_at": j.UpdatedAt, "output": json.RawMessage(j.Output), "error": j.Error,
 		"reserved_credits": j.Reserved, "charged_credits": j.Charged, "pricing_unit": j.PriceUnit, "billed_units": j.BilledUnits}
 }
 func publicJobs(js []Job) []gin.H {

@@ -1,0 +1,61 @@
+.root {
+  display: grid;
+  gap: 16px;
+}
+.root header {
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.root h2,
+.root h3 {
+  margin: 0;
+}
+.root p {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
+  gap: 12px;
+}
+.check,
+.probe {
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 18px;
+  background: var(--bg-primary);
+  min-width: 0;
+}
+.check {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.check p {
+  margin: 0;
+  font-size: 13px;
+}
+.success {
+  color: var(--success-color);
+}
+.error {
+  color: var(--error-color);
+}
+.probe label {
+  display: grid;
+  gap: 8px;
+  max-width: 460px;
+  margin: 16px 0;
+}
+.probe select {
+  min-height: 44px;
+  padding: 8px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
