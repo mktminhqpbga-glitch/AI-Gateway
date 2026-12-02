@@ -243,6 +243,7 @@
     "operate": "Работа",
     "gateway": "Шлюз",
     "observe": "Наблюдение",
+    "other": "Другое",
     "control": "Управление",
     "plugin_pages": "Плагины"
   },
