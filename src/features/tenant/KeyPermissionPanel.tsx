@@ -167,7 +167,7 @@ export function KeyPermissionPanel({
       await onChanged();
       if (created) {
         setSecret(created.api_key);
-        setNotice('API Key đã tạo và cấp quyền thành công. Hãy sao chép ngay, khóa đầy đủ chỉ hiển thị một lần.');
+        setNotice('API Key đã tạo và cấp quyền thành công. Có thể xem lại khóa tại trang Tài khoản API.');
       } else {
         setNotice('Đã cập nhật quyền và model mặc định. API Key không cần thay đổi.');
       }
@@ -250,7 +250,7 @@ export function KeyPermissionPanel({
         </>}
         {error && <p className={styles.error} role="alert">{error}</p>}
         {notice && <p className={styles.notice} role="status">{notice}</p>}
-        {secret && <div className={styles.secret}><strong>Khóa bí mật — chỉ hiển thị lần này</strong><code>{secret}</code>
+        {secret && <div className={styles.secret}><strong>Khóa bí mật</strong><code>{secret}</code>
           <button type="button" className="btn btn-secondary" onClick={() => void navigator.clipboard.writeText(secret)}>Sao chép API Key</button>
           <button type="button" className="btn btn-secondary" onClick={() => setSecret('')}>Ẩn khóa</button>
         </div>}

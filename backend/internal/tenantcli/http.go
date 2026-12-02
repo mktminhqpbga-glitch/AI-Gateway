@@ -367,6 +367,15 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 		}
 		c.JSON(200, gin.H{"ok": true})
 	})
+	g.GET("/accounts/:user/key-secrets", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		secrets, err := a.Store.AccountKeySecrets(c.Param("user"))
+		if err != nil {
+			sendError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": secrets})
+	})
 	g.POST("/users/:user/keys", func(c *gin.Context) {
 		var body struct {
 			MonthlyLimit      int64 `json:"monthly_limit"`

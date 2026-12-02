@@ -45,6 +45,7 @@ import iconMinimax from '@/assets/icons/minimax.svg';
 import iconXiaomi from '@/assets/icons/xiaomi.svg';
 import iconStepfun from '@/assets/icons/stepfun.svg';
 import iconStepfunDark from '@/assets/icons/stepfun-dark.svg';
+import { SourceUpdateActions } from './SourceUpdateActions';
 import styles from './SystemPage.module.scss';
 
 const MODEL_CATEGORY_ICONS: Record<string, string | { light: string; dark: string }> = {
@@ -395,6 +396,7 @@ export function SystemPage() {
                 </Button>
               </div>
               <div className={styles.tileValue}>{apiVersion}</div>
+              <SourceUpdateActions key={auth.apiBase} apiBase={auth.apiBase} />
             </div>
 
             <div className={styles.infoTile}>

@@ -143,6 +143,31 @@ Open `http://localhost:5173` and connect to your backend instance.
 
 Issues and PRs are welcome. Include reproduction steps, backend and UI versions, screenshots for UI changes, and verification results. See [AGENTS.md](AGENTS.md) for repository conventions.
 
+### Cập nhật và khởi động lại trên Codex Cloud
+
+Trong trang **Hệ thống**, **So sánh phiên bản** mở diff giữa commit đang chạy và
+`main` của AI-Gateway. **Cập nhật và khởi động lại** bật khi có commit mới.
+Luồng này yêu cầu CLIProxyAPI chạy qua trình giám sát cục bộ. Dùng cùng thư mục
+runtime và cấu hình khi cần khởi động lại trình giám sát:
+
+```bash
+bash /workspace/AI-Gateway/scripts/cloud-supervise.sh \
+  /workspace/AI-Gateway /workspace/.ai-gateway-tools \
+  /path/to/runtime /path/to/runtime/config.yaml
+```
+
+Runtime phải là thư mục riêng có thư mục con `static`. Backend lắng nghe
+`127.0.0.1:8317` và dùng khóa quản trị hiện có. Trình giám sát build ứng viên
+trong runtime, kiểm tra `/healthz` và bản HTML trước khi ghi nhận commit đang
+chạy, và khởi động lại bản trước nếu ứng viên không lên. Nhật ký build ở
+`update/build.log` trong runtime. Checkout Git và dữ liệu tenant được giữ ở chỗ
+cũ.
+
+Khóa API tenant phát hành mới hiển thị trong trang **Khách hàng & API → Tài
+khoản API**. Sao lưu tệp `tenants.db.key` cùng cơ sở dữ liệu tenant và bảo vệ
+quyền truy cập vào tệp khóa. Khóa đời cũ chỉ có hash nên cần cấp lại nếu đã mất
+bản gốc.
+
 ## Security
 
 Treat the management key as a secret. When **remember password** is enabled, it is persisted in browser storage using reversible obfuscation — **not encryption**.

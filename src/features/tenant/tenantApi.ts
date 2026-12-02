@@ -49,8 +49,15 @@ export async function tenantRequest<T>(path: string, method = 'GET', data?: unkn
   const contentType = response.headers.get('content-type') || '';
   const payload: unknown = contentType.includes('application/json') ? await response.json() : null;
   if (!response.ok) {
-    const error = (payload && typeof payload === 'object' && 'error' in payload) ?
-      (payload as { error?: { message?: string } }).error?.message : undefined;
+    const rawError = payload && typeof payload === 'object' && 'error' in payload
+      ? payload.error
+      : undefined;
+    const error = typeof rawError === 'string'
+      ? rawError
+      : rawError && typeof rawError === 'object' && 'message' in rawError &&
+          typeof rawError.message === 'string'
+        ? rawError.message
+        : undefined;
     const explanation = response.status === 404
       ? `Không tìm thấy tuyến quản trị đa khách hàng (HTTP 404): ${endpoint}. Hãy kiểm tra cổng và phiên bản CLI.`
       : response.status === 401 || response.status === 403

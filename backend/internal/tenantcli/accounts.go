@@ -117,7 +117,7 @@ func (s *Store) CreateAccount(req AccountCreateRequest) (AccountCreated, error) 
 		if err := save(tx, "users", []byte(user.ID), user); err != nil {
 			return err
 		}
-		if err := save(tx, "keys", []byte(k.ID), k); err != nil {
+		if err := s.saveIssuedKey(tx, k, secret); err != nil {
 			return err
 		}
 		for _, m := range existing {

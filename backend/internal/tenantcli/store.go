@@ -1,6 +1,7 @@
 package tenantcli
 
 import (
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -123,11 +124,12 @@ type Identity struct {
 	Key  APIKey
 }
 type Store struct {
-	db   *bolt.DB
-	path string
+	db       *bolt.DB
+	path     string
+	keyVault cipher.AEAD
 }
 
-var bucketNames = []string{"users", "keys", "models", "grants", "defaults", "prices", "jobs", "idempotency", "plugins", "files", "billing", "key_grants", "key_defaults", "request_logs"}
+var bucketNames = []string{"users", "keys", "models", "grants", "defaults", "prices", "jobs", "idempotency", "plugins", "files", "billing", "key_grants", "key_defaults", "request_logs", keySecretsBucket}
 
 func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -149,7 +151,12 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store{db: db, path: path}, nil
+	vault, err := openKeyVault(db, path)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return &Store{db: db, path: path, keyVault: vault}, nil
 }
 func (s *Store) Close() error { return s.db.Close() }
 func id() string {
@@ -266,7 +273,7 @@ func (s *Store) IssueKey(userID string, limit int64, rate int64) (APIKey, string
 		if user.Status != "active" {
 			return ErrForbidden
 		}
-		return save(tx, "keys", []byte(k.ID), k)
+		return s.saveIssuedKey(tx, k, secret)
 	})
 	return k, secret, e
 }
