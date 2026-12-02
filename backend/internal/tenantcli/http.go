@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,14 +17,18 @@ import (
 )
 
 type Executor func(context.Context, Job) (json.RawMessage, int64, string, error)
+
+var ErrTerminalUpstreamFailure = errors.New("upstream job failed")
+
 type API struct {
-	Store    *Store
-	Executor Executor
-	mu       sync.Mutex
-	workers  map[string]struct{}
-	rate     map[string][]time.Time
-	stopOnce sync.Once
-	stopCh   chan struct{}
+	Store        *Store
+	Executor     Executor
+	MediaEnabled func(Model, string) bool
+	mu           sync.Mutex
+	workers      map[string]struct{}
+	rate         map[string][]time.Time
+	stopOnce     sync.Once
+	stopCh       chan struct{}
 }
 
 func NewAPI(store *Store, exec Executor) *API {
@@ -316,9 +321,9 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 	g.GET("/capabilities", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{
 			"text_generate": true, "image_generate": true,
-			"image_edit": false, "video_generate": false,
-			"reference_upload": false, "audio_input": false, "document_input": false,
-			"note": "Text và tạo ảnh dùng adapter CLI; các tác vụ tham chiếu và video chưa được xác minh, sẽ trả HTTP 501.",
+			"image_edit": a.MediaEnabled != nil, "video_generate": a.MediaEnabled != nil,
+			"reference_upload": a.MediaEnabled != nil, "audio_input": false, "document_input": false,
+			"note": "Video HTTP hỗ trợ model xAI; chỉnh ảnh dùng model được CLI xác minh. Media lưu riêng và có quyền theo API Key.",
 		}})
 	})
 	g.DELETE("/users/:user", func(c *gin.Context) {
@@ -631,6 +636,14 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 		c.Header("Cache-Control", "no-store")
 		c.JSON(http.StatusOK, result)
 	})
+	g.POST("/jobs/:job/resume", func(c *gin.Context) {
+		if err := a.Store.RequeueVideoReconcile(c.Param("job")); err != nil {
+			sendError(c, err)
+			return
+		}
+		a.Schedule()
+		c.JSON(http.StatusAccepted, gin.H{"job_id": c.Param("job"), "status": "resuming"})
+	})
 	g.GET("/plugins", func(c *gin.Context) {
 		items, e := a.Store.Plugins()
 		if e != nil {
@@ -735,6 +748,38 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 }
 func (a *API) ClientRoutes(g *gin.RouterGroup) {
 	g.Use(a.clientAudit(), a.clientAuth())
+	g.POST("/media", func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, MaxMediaReferenceBytes+1024*1024)
+		file, _, err := c.Request.FormFile("file")
+		if err != nil {
+			sendError(c, ErrInvalid)
+			return
+		}
+		defer file.Close()
+		identity := a.id(c)
+		item, err := a.Store.PutMedia(identity.User.ID, identity.Key.ID, "", file, MaxMediaReferenceBytes)
+		if err != nil {
+			sendError(c, err)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusCreated, gin.H{"id": item.ID, "mime": item.MIME, "size": item.Size})
+	})
+	g.GET("/media/:media", func(c *gin.Context) {
+		identity := a.id(c)
+		item, file, err := a.Store.GetMedia(identity.User.ID, identity.Key.ID, c.Param("media"))
+		if err != nil {
+			sendError(c, err)
+			return
+		}
+		defer file.Close()
+		c.Header("Cache-Control", "private, no-store")
+		c.Header("Content-Type", item.MIME)
+		c.Header("Content-Disposition", "attachment")
+		c.Header("Content-Length", strconv.FormatInt(item.Size, 10))
+		c.Status(http.StatusOK)
+		_, _ = io.Copy(c.Writer, file)
+	})
 	g.GET("/capabilities", func(c *gin.Context) {
 		identity := a.id(c)
 		models, err := a.Store.AllowedForKey(identity.Key)
@@ -744,9 +789,11 @@ func (a *API) ClientRoutes(g *gin.RouterGroup) {
 		}
 		data := make([]gin.H, 0, len(models))
 		for _, m := range models {
+			mediaReady := a.MediaEnabled != nil && a.MediaEnabled(m, "generate")
+			editReady := a.MediaEnabled != nil && a.MediaEnabled(m, "edit")
 			data = append(data, gin.H{"model": m.ID, "type": m.Kind,
-				"generate": m.Kind == "text" || m.Kind == "image",
-				"edit":     false, "references": false})
+				"generate": m.Kind == "text" || m.Kind == "image" || mediaReady,
+				"edit":     editReady, "references": editReady || mediaReady && m.Kind == "video"})
 		}
 		c.JSON(http.StatusOK, gin.H{"data": data})
 	})
@@ -775,8 +822,10 @@ func (a *API) ClientRoutes(g *gin.RouterGroup) {
 					}
 				}
 			}
+			mediaReady := a.MediaEnabled != nil && a.MediaEnabled(m, "generate")
+			editReady := a.MediaEnabled != nil && a.MediaEnabled(m, "edit")
 			data = append(data, gin.H{"id": m.ID, "object": "model", "type": m.Kind, "provider": m.Provider, "price_credits": m.PriceCredits, "pricing_unit": m.PricingUnit, "default": isDefault,
-				"tenant_generation_available": m.Kind == "text" || m.Kind == "image", "reference_upload_available": false})
+				"tenant_generation_available": m.Kind == "text" || m.Kind == "image" || mediaReady, "reference_upload_available": editReady || mediaReady && m.Kind == "video"})
 		}
 		c.JSON(200, gin.H{"object": "list", "data": data})
 	})
@@ -847,11 +896,21 @@ func (a *API) submit(c *gin.Context, modelID, kind, action string) {
 		return
 	}
 	if kind == "video" || action == "edit" {
-		c.AbortWithStatusJSON(http.StatusNotImplemented, gin.H{"error": gin.H{
-			"code":    "upstream_adapter_not_verified",
-			"message": "Model đã có thể phân quyền, nhưng adapter tạo video/chỉnh ảnh trực tiếp còn chưa được xác minh. Chưa gửi yêu cầu và chưa tính phí.",
-		}})
-		return
+		models, err := a.Store.Models()
+		if err != nil {
+			sendError(c, err)
+			return
+		}
+		for _, m := range models {
+			if m.ID != modelID || m.Kind != kind {
+				continue
+			}
+			if a.MediaEnabled == nil || !a.MediaEnabled(m, action) {
+				c.AbortWithStatusJSON(http.StatusNotImplemented, gin.H{"error": gin.H{"code": "upstream_adapter_not_verified", "message": "Model chưa có adapter media HTTP đã xác minh."}})
+				return
+			}
+			break
+		}
 	}
 	if e := a.Store.ValidatePluginRoute(modelID, kind, action); e != nil {
 		sendError(c, e)
@@ -935,6 +994,10 @@ func (a *API) Schedule() {
 			defer cancel()
 			raw, units, upstreamID, e := a.Executor(ctx, j)
 			if e != nil {
+				if errors.Is(e, ErrTerminalUpstreamFailure) {
+					_ = a.Store.Finish(j.ID, "failed", nil, 0, upstreamID, e.Error())
+					return
+				}
 				_ = a.Store.Finish(j.ID, "unknown", nil, 0, upstreamID, "Không xác định được kết quả upstream; cần đối soát.")
 				return
 			}
@@ -951,6 +1014,9 @@ func (a *API) Start() {
 	cleanup := func() {
 		if err := a.Store.PruneTasks(time.Now().UTC(), TaskStorageLimit); err != nil {
 			log.WithError(err).Warn("tenant task cleanup failed")
+		}
+		if err := a.Store.PruneMedia(time.Now().UTC(), MediaStorageLimit); err != nil {
+			log.WithError(err).Warn("tenant media cleanup failed")
 		}
 	}
 	cleanup()

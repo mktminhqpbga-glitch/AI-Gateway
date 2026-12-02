@@ -75,6 +75,12 @@ const resolveBearerToken = (headers: Record<string, string>): string => {
   return match ? match[1].trim() : '';
 };
 
+const modelsEndpoint = (endpoint: string): string => {
+  const url = new URL(endpoint);
+  url.pathname = url.pathname.replace(/\/(?:chat\/completions|responses)\/?$/, '/models');
+  return url.toString();
+};
+
 export interface UseConnectivityTestArgs {
   brand: ProviderBrand;
   baseUrl: string;
@@ -266,6 +272,10 @@ export function useConnectivityTest(
         return false;
       }
 
+      // Image-only accounts cannot answer a chat probe. Reading their model
+      // catalog checks the saved key without creating a chargeable image.
+      const catalogProbe = resolveModelConfig(model, models)?.image === true;
+
       const headerObj: Record<string, string> = {
         'Content-Type': 'application/json',
         ...buildHeaderObject(formHeaders),
@@ -285,10 +295,10 @@ export function useConnectivityTest(
           {
             authIndex: resolvedAuthIndex,
             proxy_url: entry?.proxyUrl,
-            method: 'POST',
-            url: endpoint,
+            method: catalogProbe ? 'GET' : 'POST',
+            url: catalogProbe ? modelsEndpoint(endpoint) : endpoint,
             header: headerObj,
-            data: JSON.stringify({
+            data: catalogProbe ? undefined : JSON.stringify({
               model,
               messages: [{ role: 'user', content: 'Hi' }],
               stream: false,
@@ -355,6 +365,8 @@ export function useConnectivityTest(
       return;
     }
 
+    const catalogProbe = brand === 'xai' && /^grok-imagine-video(?:-|$)/i.test(model);
+
     const customHeaders = buildHeaderObject(formHeaders);
     const explicitKey = (apiKey ?? '').trim();
     const persistedKey = (fallbackApiKey ?? '').trim();
@@ -386,10 +398,10 @@ export function useConnectivityTest(
         {
           authIndex: resolvedAuthIndex,
           proxy_url: proxyUrl,
-          method: 'POST',
-          url: endpoint,
+          method: catalogProbe ? 'GET' : 'POST',
+          url: catalogProbe ? modelsEndpoint(endpoint) : endpoint,
           header: headerObj,
-          data: JSON.stringify({
+          data: catalogProbe ? undefined : JSON.stringify({
             model,
             input: 'Hi',
             stream: false,

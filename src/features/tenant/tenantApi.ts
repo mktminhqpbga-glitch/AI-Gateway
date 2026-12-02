@@ -68,3 +68,12 @@ export async function tenantRequest<T>(path: string, method = 'GET', data?: unkn
   if (!contentType.includes('application/json')) throw new TenantApiError(`Máy chủ trả ${contentType || 'nội dung không xác định'} thay vì JSON tại ${endpoint}. Kiểm tra cấu hình proxy và CLI backend.`, 502);
   return payload as T;
 }
+
+export async function tenantMediaBlob(jobID: string, mediaID: string): Promise<Blob> {
+  const { managementKey } = useAuthStore.getState();
+  if (!managementKey) throw new TenantApiError('Thiếu Management Key. Hãy đăng nhập lại.', 401);
+  const endpoint = `${apiOrigin()}${TENANT_ADMIN_PREFIX}/jobs/${encodeURIComponent(jobID)}/media/${encodeURIComponent(mediaID)}`;
+  const response = await fetch(endpoint, { cache: 'no-store', headers: { Authorization: `Bearer ${managementKey}` } });
+  if (!response.ok) throw new TenantApiError(`Không tải được tệp (HTTP ${response.status}).`, response.status);
+  return response.blob();
+}

@@ -56,7 +56,7 @@ paths:
   /v1/tenant/models/{model}/{kind}/{action}:
     post:
       summary: Submit tenant model job
-      description: Text and image generation supported; media references/video fail closed.
+      description: Text and image generation are available. xAI video models and verified image edit models accept uploaded reference IDs. Unsupported media models return 501 before submission.
       security: [{tenantKey: []}]
       parameters:
         - {name: model, in: path, required: true, schema: {type: string}}
@@ -72,12 +72,38 @@ paths:
               properties:
                 prompt: {type: string}
                 messages: {type: array, items: {type: object}}
+                references: {type: array, items: {type: string, description: ID returned by POST /v1/tenant/media}}
       responses:
         '202': {description: Queued job ID}
         '403': {description: Model denied}
         '409': {description: Duplicate request conflict}
         '429': {description: Quota exceeded}
         '501': {description: Media adapter unverified}
+  /v1/tenant/media:
+    post:
+      summary: Upload an image reference scoped to the calling API Key
+      security: [{tenantKey: []}]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary, description: PNG, JPEG or WebP up to 20 MB}
+      responses:
+        '201': {description: Media ID, MIME and size}
+        '400': {description: Invalid type or size}
+  /v1/tenant/media/{media}:
+    get:
+      summary: Download a stored result or owned reference
+      security: [{tenantKey: []}]
+      parameters:
+        - {name: media, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Image or video bytes}
+        '404': {description: File missing, expired or owned by another API Key}
   /v1/tenant/default/{kind}/{action}:
     post:
       summary: Submit with the user's default model for kind
@@ -254,6 +280,15 @@ paths:
       responses:
         '200': {description: Released or settled once}
         '409': {description: Job not in unknown/resuming state}
+  /v0/management/tenants/jobs/{job}/resume:
+    post:
+      summary: Resume polling a video job after an uncertain result
+      security: [{managementKey: []}]
+      parameters:
+        - {name: job, in: path, required: true, schema: {type: string}}
+      responses:
+        '202': {description: Saved upstream receipt queued for polling without another create request}
+        '409': {description: No resumable upstream receipt}
   /v0/management/tenants/usage:
     get:
       security: [{managementKey: []}]
@@ -401,9 +436,19 @@ paths:
         - {name: job, in: path, required: true, schema: {type: string}}
       responses:
         '200': {description: Task details and persisted result if available}
+  /v0/management/tenants/jobs/{job}/media/{media}:
+    get:
+      summary: Admin-only download of result media belonging to this job
+      security: [{managementKey: []}]
+      parameters:
+        - {name: job, in: path, required: true, schema: {type: string}}
+        - {name: media, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Image or video bytes}
+        '404': {description: Media not found or not produced by this job}
   /v0/management/tenants/capabilities:
     get:
-      summary: Server-side capability availability (unsupported media explicitly false)
+      summary: Server-side capability availability by verified HTTP adapter
       security: [{managementKey: []}]
       responses:
         '200': {description: Actual tenant adapter availability}

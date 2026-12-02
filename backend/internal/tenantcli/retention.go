@@ -80,6 +80,7 @@ func (s *Store) PruneTasks(now time.Time, limit int64) error {
 			j.ArchiveExpired = true
 			j.Input, j.Output, j.Dispatches, j.Timeline = nil, nil, nil, nil
 			j.Error = ""
+			j.UpstreamAuthID = ""
 			if err := save(tx, "jobs", []byte(j.ID), j); err != nil {
 				return err
 			}

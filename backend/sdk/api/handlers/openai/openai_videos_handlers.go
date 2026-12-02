@@ -422,6 +422,18 @@ func (h *OpenAIAPIHandler) bindVideoAuthID(videoID string, authID string, model 
 	videoAuthBindings.setWithModel(videoID, authID, routingXAIVideosModel(model), h.videoAuthBindingTTL())
 }
 
+// VideoAuthBinding returns the credential selected when an upstream video job
+// was created. A durable task scheduler can save it before acknowledging the
+// job, then restore it after a process restart for polling and downloads.
+func (h *OpenAIAPIHandler) VideoAuthBinding(videoID string) (string, string, bool) {
+	binding, ok := videoAuthBindings.getBinding(videoID)
+	return binding.authID, binding.model, ok
+}
+
+func (h *OpenAIAPIHandler) RestoreVideoAuthBinding(videoID, authID, model string) {
+	h.bindVideoAuthID(videoID, authID, model)
+}
+
 func (h *OpenAIAPIHandler) contextWithVideoAuthBinding(ctx context.Context, videoID string) context.Context {
 	if authID, ok := videoAuthBindings.get(videoID); ok {
 		return handlers.WithPinnedAuthID(ctx, authID)
@@ -889,7 +901,7 @@ func (h *OpenAIAPIHandler) VideosRetrieve(c *gin.Context) {
 	payload, _ = ojson.SetBytes(payload, "request_id", videoID)
 
 	c.Header("Content-Type", "application/json")
-	cliCtx, cliCancel := h.GetContextWithCancel(h, c, context.Background())
+	cliCtx, cliCancel := h.GetContextWithCancel(h, c, c.Request.Context())
 	selectedAuthID := ""
 	cliCtx = h.contextWithVideoAuthBinding(cliCtx, videoID)
 	executionModel := h.modelWithVideoAuthBinding(videoID, defaultXAIVideosModel)
@@ -952,7 +964,7 @@ func (h *OpenAIAPIHandler) VideosContent(c *gin.Context) {
 	payload := []byte(`{}`)
 	payload, _ = ojson.SetBytes(payload, "request_id", videoID)
 
-	cliCtx, cliCancel := h.GetContextWithCancel(h, c, context.Background())
+	cliCtx, cliCancel := h.GetContextWithCancel(h, c, c.Request.Context())
 	selectedAuthID := ""
 	cliCtx = h.contextWithVideoAuthBinding(cliCtx, videoID)
 	executionModel := h.modelWithVideoAuthBinding(videoID, defaultXAIVideosModel)
@@ -982,6 +994,7 @@ func (h *OpenAIAPIHandler) VideosContent(c *gin.Context) {
 	}
 
 	if errDownload := h.writeVideoContentFromURL(c, contentURL); errDownload != nil {
+		c.Set("video-download-error", errDownload)
 		cliCancel(errDownload)
 		return
 	}
@@ -1079,7 +1092,7 @@ func copyVideoContentHeaders(dst http.Header, src http.Header) {
 func (h *OpenAIAPIHandler) collectXAIVideosNative(c *gin.Context, rawJSON []byte, model string, bindCreatedVideoAuth bool) {
 	c.Header("Content-Type", "application/json")
 
-	cliCtx, cliCancel := h.GetContextWithCancel(h, c, context.Background())
+	cliCtx, cliCancel := h.GetContextWithCancel(h, c, c.Request.Context())
 	selectedAuthID := ""
 	videoID := videoIDFromPayload(rawJSON)
 	executionModel := model
@@ -1116,7 +1129,7 @@ func (h *OpenAIAPIHandler) collectXAIVideosNative(c *gin.Context, rawJSON []byte
 func (h *OpenAIAPIHandler) collectXAIVideosCreate(c *gin.Context, xaiReq []byte, meta xaiVideoCreateMetadata) {
 	c.Header("Content-Type", "application/json")
 
-	cliCtx, cliCancel := h.GetContextWithCancel(h, c, context.Background())
+	cliCtx, cliCancel := h.GetContextWithCancel(h, c, c.Request.Context())
 	selectedAuthID := ""
 	cliCtx = handlers.WithSelectedAuthIDCallback(cliCtx, func(authID string) {
 		selectedAuthID = authID

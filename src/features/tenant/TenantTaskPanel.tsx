@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { copyToClipboard } from '@/utils/clipboard';
+import { downloadBlob } from '@/utils/download';
 import { useNotificationStore } from '@/stores/useNotificationStore';
-import { tenantRequest } from './tenantApi';
+import { tenantMediaBlob, tenantRequest } from './tenantApi';
 import styles from './TenantTaskPanel.module.scss';
 
 type Task = {
@@ -144,6 +145,20 @@ export function TenantTaskPanel({ users, keys, initialUser = '', openLogs }: { u
   const videoObject = outputObject?.video && typeof outputObject.video === 'object' ? outputObject.video as Record<string, unknown> : null;
   const resultObject = outputObject?.result && typeof outputObject.result === 'object' ? outputObject.result as Record<string, unknown> : null;
   const videoURL = safeURL(outputObject?.url) || safeURL(videoObject?.url) || safeURL(resultObject?.url);
+  const mediaIDs = [
+    ...(Array.isArray(outputObject?.data) ? (outputObject.data as {media_id?:unknown}[]).map(item=>item.media_id) : []),
+    outputObject?.media_id,
+  ].filter((value):value is string=>typeof value==='string' && /^[a-f0-9]{32}$/.test(value));
+  const downloadMedia = async (mediaID:string, index:number) => {
+    if (!detail) return;
+    try {
+      const blob = await tenantMediaBlob(detail.id, mediaID);
+      const extension = blob.type.startsWith('video/') ? 'mp4' : blob.type==='image/jpeg' ? 'jpg' : blob.type==='image/webp' ? 'webp' : 'png';
+      downloadBlob({filename:`ket-qua-${detail.id}-${index+1}.${extension}`,blob});
+    } catch(error) {
+      showNotification(error instanceof Error ? error.message : String(error),'error');
+    }
+  };
   return <div className={styles.root}>
     <div className={styles.summary}>{[
       ['Tổng tác vụ', counts?.total ?? '—'], ['Đang chờ', counts?.queued ?? '—'],
@@ -198,7 +213,7 @@ export function TenantTaskPanel({ users, keys, initialUser = '', openLogs }: { u
         ['Credit giữ trước', detail.reserved_credits], ['Credit đã quyết toán', detail.charged_credits],
         ['Thời điểm tạo', new Date(detail.created_at).toLocaleString('vi-VN')], ['Cập nhật',detail.updated_at?new Date(detail.updated_at).toLocaleString('vi-VN'):'—'],
       ].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
-        <div className={styles.detailActions}><button onClick={() => copy(detail.id)}>Sao chép Task ID</button>{detail.error && <button onClick={() => copy(detail.error || '')}>Sao chép lỗi</button>}{output !== undefined && output !== null && <button onClick={()=>downloadJSON('output')}>Tải kết quả JSON</button>}</div>
+        <div className={styles.detailActions}><button onClick={() => copy(detail.id)}>Sao chép Task ID</button>{detail.error && <button onClick={() => copy(detail.error || '')}>Sao chép lỗi</button>}{output !== undefined && output !== null && <button onClick={()=>downloadJSON('output')}>Tải kết quả JSON</button>}{detail.status==='unknown'&&detail.type==='video'&&detail.upstream_task_id&&<button onClick={async()=>{try{await tenantRequest(`/jobs/${encodeURIComponent(detail.id)}/resume`,'POST');await open(detail.id);await load()}catch(error){showNotification(error instanceof Error?error.message:String(error),'error')}}}>Đối soát video</button>}</div>
         <nav className={styles.detailTabs} aria-label="Nội dung tác vụ">{([['input','Yêu cầu gốc'],['output','Kết quả'],['error','Lỗi & trạng thái'],['timeline','Nhật ký xử lý'],['dispatches',t('tenant_tools.dispatches')]] as const).map(([id,label])=><button type="button" key={id} aria-pressed={detailTab===id} onClick={()=>setDetailTab(id)}>{label}</button>)}</nav>
         {detail.archive_expired&&<p className={styles.hint}>{t('tenant_tools.expired')}</p>}
         {detailTab==='dispatches'&&<section>
@@ -219,6 +234,7 @@ export function TenantTaskPanel({ users, keys, initialUser = '', openLogs }: { u
         {imageData.length > 0 && <section><h3>Kết quả ảnh</h3><div className={styles.images}>{imageData.map((item, index) => <img key={index} alt={`Ảnh kết quả ${index + 1}`} src={`data:image/png;base64,${item.b64_json}`} />)}</div></section>}
         {imageURLs.length > 0 && <section><h3>Ảnh kết quả</h3><div className={styles.images}>{imageURLs.map((url,index) => <a key={index} href={url} target="_blank" rel="noopener noreferrer"><img loading="lazy" src={url} alt={`Ảnh kết quả ${index + 1}`}/></a>)}</div></section>}
         {videoURL && <section><h3>Video kết quả</h3><video controls preload="metadata" src={videoURL} style={{maxWidth:'100%',maxHeight:460}}/><p><a href={videoURL} target="_blank" rel="noopener noreferrer">Mở video kết quả</a></p></section>}
+        {mediaIDs.length>0&&<section><h3>Tệp kết quả đã lưu</h3><div className={styles.detailActions}>{mediaIDs.map((id,index)=><button key={id} onClick={()=>void downloadMedia(id,index)}>Tải tệp {index+1}</button>)}</div></section>}
         {!textResult && imageData.length === 0 && imageURLs.length === 0 && !videoURL && <p className={styles.hint}>Không có nội dung xem trước đã được lưu hoặc định dạng kết quả chưa có trình xem tương ứng. Không tải lại tác vụ upstream.</p>}
         {output!==undefined&&output!==null&&<details><summary>JSON kết quả gốc</summary><pre>{JSON.stringify(output,null,2)}</pre></details>}
         </>}

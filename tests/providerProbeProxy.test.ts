@@ -44,6 +44,22 @@ const args: UseConnectivityTestArgs = {
 };
 
 describe('provider probe proxy forwarding', () => {
+  test('image-only compatible account uses a read-only model probe', async () => {
+    requestSpy = spyOn(apiCallApi, 'request').mockResolvedValue(success);
+    const probe = { ...args, brand: 'openaiCompatibility' as const,
+      models: [{ name: 'image-only', alias: '', image: true }],
+      apiKeyEntries: [{ apiKey: 'fixture-key' }] };
+    await captureHook(() => useConnectivityTest(probe, messages)).runOpenAIKey(0);
+    expect(requestSpy.mock.calls[0][0]).toMatchObject({ method: 'GET', url: 'https://upstream.example/v1/models' });
+    expect(requestSpy.mock.calls[0][0].data).toBeUndefined();
+  });
+
+  test('xAI video account probes model access without creating a paid video', async () => {
+    requestSpy = spyOn(apiCallApi, 'request').mockResolvedValue(success);
+    await captureHook(() => useConnectivityTest({ ...args, brand: 'xai', models: [{ name: 'grok-imagine-video' }] }, messages)).runCodex();
+    expect(requestSpy.mock.calls[0][0]).toMatchObject({ method: 'GET', url: 'https://upstream.example/v1/models' });
+    expect(requestSpy.mock.calls[0][0].data).toBeUndefined();
+  });
   test.each(['codex', 'meta', 'xai', 'gemini', 'interactions', 'claude'] as const)(
     '%s connectivity uses the current form proxy',
     async (brand) => {

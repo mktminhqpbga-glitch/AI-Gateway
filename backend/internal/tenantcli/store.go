@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/MoeForge/moego/json"
@@ -102,6 +103,7 @@ type Job struct {
 	PriceUnit      string          `json:"pricing_unit"`
 	MaxUnits       int64           `json:"max_units"`
 	UpstreamJobID  string          `json:"upstream_job_id,omitempty"`
+	UpstreamAuthID string          `json:"upstream_auth_id,omitempty"`
 	CreatedAt      string          `json:"created_at"`
 	UpdatedAt      string          `json:"updated_at"`
 	Timeline       []JobTransition `json:"timeline,omitempty"`
@@ -130,6 +132,7 @@ type Store struct {
 	db       *bolt.DB
 	path     string
 	keyVault cipher.AEAD
+	mediaMu  sync.Mutex
 }
 
 var bucketNames = []string{"users", "keys", "models", "grants", "defaults", "prices", "jobs", "idempotency", "plugins", "files", "billing", "key_grants", "key_defaults", "request_logs", keySecretsBucket}
@@ -640,9 +643,43 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 		if len(payload["prompt"]) == 0 && len(payload["messages"]) == 0 {
 			return ErrInvalid
 		}
+		if kind == "video" || action == "edit" {
+			// Media references must be uploaded and scoped before reservation;
+			// provider URLs and inline data would bypass ownership and size checks.
+			for _, field := range []string{"images", "image", "image_url", "reference_images", "reference_image_urls", "input_reference", "mask", "videos", "files", "audios"} {
+				if len(payload[field]) > 0 && string(payload[field]) != "null" {
+					return ErrInvalid
+				}
+			}
+			if action == "edit" && (len(payload["references"]) == 0 || string(payload["references"]) == "[]" || string(payload["references"]) == "null") {
+				return ErrInvalid
+			}
+		}
 		if raw := payload["references"]; len(raw) > 0 && string(raw) != "[]" && string(raw) != "null" {
-			return ErrInvalid
-		} // References fail closed until validated media adapter is installed.
+			if kind == "text" || kind == "image" && action != "edit" {
+				return ErrInvalid
+			}
+			var refs []string
+			limit := 20
+			if kind == "video" {
+				limit = 7
+			}
+			if json.Unmarshal(raw, &refs) != nil || len(refs) == 0 || len(refs) > limit {
+				return ErrInvalid
+			}
+			var total int64
+			for _, mediaID := range refs {
+				item, err := load[Media](tx, "files", []byte(mediaID))
+				if err != nil || item.UserID != currentUser.ID || item.KeyID != currentKey.ID ||
+					!strings.HasPrefix(item.MIME, "image/") {
+					return ErrInvalid
+				}
+				total += item.Size
+				if total > MaxMediaReferenceBytes {
+					return ErrInvalid
+				}
+			}
+		}
 		if p, e := load[Price](tx, "prices", key(identity.User.ID, modelID)); e == nil {
 			m.PriceCredits = p.UnitPrice
 		}
@@ -725,9 +762,8 @@ func (s *Store) Claim() (*Job, error) {
 			}
 		}
 		for _, j := range jobs {
-			// Resuming an asynchronous upstream job must never submit another POST.
-			// Until a verified GET/poll adapter exists, leave it untouched for reconciliation.
-			if j.Status != "queued" {
+			// Only video receipts with a saved credential can be resumed by GET.
+			if j.Status != "queued" && (j.Status != "resuming" || j.Kind != "video" || j.UpstreamJobID == "" || j.UpstreamAuthID == "") {
 				continue
 			}
 			u, e := load[User](tx, "users", []byte(j.UserID))
@@ -760,6 +796,44 @@ func (s *Store) Claim() (*Job, error) {
 		return nil
 	})
 	return result, e
+}
+
+// SaveVideoReceipt commits the upstream ID and selected credential before the
+// first poll. A crash after this point resumes by GET and never repeats POST.
+func (s *Store) SaveVideoReceipt(jobID, upstreamID, authID string) error {
+	if upstreamID == "" || authID == "" {
+		return ErrInvalid
+	}
+	return s.db.Update(func(tx *bolt.Tx) error {
+		j, err := load[Job](tx, "jobs", []byte(jobID))
+		if err != nil {
+			return err
+		}
+		if j.Status != "running" || j.Kind != "video" {
+			return ErrConflict
+		}
+		if j.UpstreamJobID != "" && (j.UpstreamJobID != upstreamID || j.UpstreamAuthID != authID) {
+			return ErrConflict
+		}
+		j.UpstreamJobID, j.UpstreamAuthID = upstreamID, authID
+		j.UpdatedAt = timestamp()
+		return save(tx, "jobs", []byte(jobID), j)
+	})
+}
+func (s *Store) RequeueVideoReconcile(jobID string) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		j, err := load[Job](tx, "jobs", []byte(jobID))
+		if err != nil {
+			return err
+		}
+		if j.Kind != "video" || j.Status != "unknown" || j.UpstreamJobID == "" || j.UpstreamAuthID == "" {
+			return ErrConflict
+		}
+		j.Status = "resuming"
+		j.UpdatedAt = timestamp()
+		transition(&j, j.Status)
+		return save(tx, "jobs", []byte(jobID), j)
+	})
 }
 func (s *Store) Finish(jobID, status string, output json.RawMessage, units int64, upstreamID, errorMsg string) error {
 	switch status {

@@ -3,8 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -31,20 +31,18 @@ func (s *Server) setupTenantClientRoutes() {
 	}
 	handler := openai.NewOpenAIAPIHandler(s.handlers)
 	executor := func(ctx context.Context, job tenantcli.Job) (json.RawMessage, int64, string, error) {
-		if job.Kind == "video" {
-			// Video API has a distinct asynchronous lifecycle. Do not POST a request that
-			// cannot yet be resumed and billed reliably.
-			return nil, 0, "", fmt.Errorf("video upstream job adapter is not enabled")
-		}
-		if job.Action == "edit" {
-			return nil, 0, "", fmt.Errorf("image edit requires verified multipart references")
-		}
 		var payload map[string]any
 		if err := json.Unmarshal(job.Input, &payload); err != nil {
 			return nil, 0, "", err
 		}
 		payload["model"] = job.Snapshot.UpstreamModel
 		payload["stream"] = false
+		if err := tenantReferenceData(store, job, payload); err != nil {
+			return nil, 0, "", err
+		}
+		if job.Kind == "video" {
+			return executeTenantVideo(ctx, handler, store, job, payload)
+		}
 		var path string
 		if job.Kind == "text" {
 			path = "/v1/chat/completions"
@@ -53,6 +51,9 @@ func (s *Server) setupTenantClientRoutes() {
 			}
 		} else if job.Kind == "image" {
 			path = "/v1/images/generations"
+			if job.Action == "edit" {
+				path = "/v1/images/edits"
+			}
 			payload["response_format"] = "b64_json"
 		} else {
 			return nil, 0, "", fmt.Errorf("unsupported tenant model kind")
@@ -61,7 +62,11 @@ func (s *Server) setupTenantClientRoutes() {
 		if err != nil {
 			return nil, 0, "", err
 		}
-		if len(body) > 1024*1024 {
+		maxBody := 1024 * 1024
+		if job.Action == "edit" {
+			maxBody = 30 * 1024 * 1024
+		}
+		if len(body) > maxBody {
 			return nil, 0, "", fmt.Errorf("request too large")
 		}
 		rec := httptest.NewRecorder()
@@ -77,6 +82,8 @@ func (s *Server) setupTenantClientRoutes() {
 		c.Set("accessProvider", "tenant-native")
 		if job.Kind == "text" {
 			handler.ChatCompletions(c)
+		} else if job.Action == "edit" {
+			handler.ImagesEdits(c)
 		} else {
 			handler.ImagesGenerations(c)
 		}
@@ -103,19 +110,35 @@ func (s *Server) setupTenantClientRoutes() {
 				usage = u.TotalTokens
 			}
 		} else {
-			var arr []any
-			if err := json.Unmarshal(response["data"], &arr); err != nil || len(arr) == 0 {
-				return nil, 0, "", errors.New("upstream image response empty")
+			stored, imageCount, err := tenantSaveImageOutput(store, job, raw)
+			if err != nil {
+				return nil, 0, "", err
 			}
+			raw = stored
 			if job.PriceUnit == "request" {
 				usage = 1
 			} else {
-				usage = int64(len(arr))
+				usage = imageCount
 			}
 		}
 		return raw, usage, "", nil
 	}
 	a := tenantcli.NewAPI(store, executor)
+	a.MediaEnabled = func(m tenantcli.Model, action string) bool {
+		model := strings.ToLower(strings.TrimSpace(m.UpstreamModel))
+		if m.Kind == "video" {
+			if !strings.EqualFold(m.Provider, "xai") || action != "generate" {
+				return false
+			}
+			switch model {
+			case "grok-imagine-video", "grok-imagine-video-1.5", "grok-imagine-video-1.5-lite", "grok-imagine-video-1.5-preview", "sora-2":
+				return true
+			default:
+				return false
+			}
+		}
+		return m.Kind == "image" && action == "edit" && tenantImageEndpointSupportsModel(m.UpstreamModel)
+	}
 	s.tenantAPI = a
 	clients := s.engine.Group("/v1/tenant")
 	a.ClientRoutes(clients)
@@ -141,6 +164,28 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 	}
 	group := mgmt.Group("/tenants")
 	s.tenantAPI.AdminRoutes(group)
+	group.GET("/jobs/:job/media/:media", func(c *gin.Context) {
+		job, err := s.tenantAPI.Store.GetJob("", c.Param("job"))
+		if err != nil {
+			c.AbortWithStatus(http.StatusNotFound)
+			return
+		}
+		item, file, err := s.tenantAPI.Store.GetMedia(job.UserID, job.KeyID, c.Param("media"))
+		if err != nil || item.JobID != job.ID {
+			if file != nil {
+				file.Close()
+			}
+			c.AbortWithStatus(http.StatusNotFound)
+			return
+		}
+		defer file.Close()
+		c.Header("Cache-Control", "private, no-store")
+		c.Header("Content-Type", item.MIME)
+		c.Header("Content-Disposition", "attachment")
+		c.Header("Content-Length", fmt.Sprint(item.Size))
+		c.Status(http.StatusOK)
+		_, _ = io.Copy(c.Writer, file)
+	})
 	group.POST("/accounts", func(c *gin.Context) {
 		var request tenantcli.AccountCreateRequest
 		if err := c.ShouldBindJSON(&request); err != nil {
