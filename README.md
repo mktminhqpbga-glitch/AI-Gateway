@@ -208,6 +208,10 @@ Trong **Khách hàng & API → Test kết nối**, chạy kiểm tra quyền qu�
 model và kho tác vụ. Nút test AI gửi một yêu cầu văn bản thật qua tuyến model
 đang chọn và có thể phát sinh phí nhà cung cấp.
 
+Kho tác vụ nằm ở mục riêng trong menu chính, tại tuyến `/tasks`. Từ hồ sơ khách
+hàng có thể mở kho kèm bộ lọc khách hàng. Trang Khách hàng & API mở mặc định
+danh sách khách hàng, với biểu mẫu tạo tài khoản trong hộp thoại.
+
 Kho tác vụ hiển thị thẻ cố định, phân trang và sắp xếp từ cũ đến mới hoặc ngược
 lại. Chi tiết gồm yêu cầu gốc, kết quả, lịch sử trạng thái và những lần gửi HTTP
 được transport ghi nhận. Dấu gửi gồm URL đã bỏ thông tin xác thực và query,

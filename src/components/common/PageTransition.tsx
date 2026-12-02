@@ -415,6 +415,12 @@ export function PageTransition({
 
         return layers.map((layer, index) => {
           const shouldKeepStacked = layer.status === 'stacked' && index === keepStackedIndex;
+          // Query changes update the active page without replacing its animation layer.
+          // Exiting and stacked pages keep their own location until the transition ends.
+          const renderLocation =
+            layer.status === 'current' && layer.location.pathname === location.pathname
+              ? location
+              : layer.location;
           return (
             <div
               key={layer.key}
@@ -442,7 +448,7 @@ export function PageTransition({
                   isAnimating,
                 }}
               >
-                {render(layer.location)}
+                {render(renderLocation)}
               </PageTransitionLayerContext.Provider>
             </div>
           );

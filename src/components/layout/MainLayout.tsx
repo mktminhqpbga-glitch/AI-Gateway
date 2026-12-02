@@ -35,6 +35,7 @@ import {
   IconSidebarRouting,
   IconSidebarSystem,
   IconChevronDown,
+  IconInbox,
 } from '@/components/ui/icons';
 import { INLINE_LOGO_JPEG } from '@/assets/logoInline';
 import {
@@ -67,6 +68,7 @@ const sidebarIcons: Record<string, ReactNode> = {
   authFiles: <IconSidebarAuthFiles size={18} />,
   oauth: <IconSidebarOauth size={18} />,
   tenant: <IconSidebarProviders size={18} />,
+  warehouse: <IconInbox size={18} />,
   quota: <IconSidebarQuota size={18} />,
   routing: <IconSidebarRouting size={18} />,
   plugins: <IconSidebarPlugins size={18} />,
@@ -660,7 +662,7 @@ export function MainLayout() {
         },
         {
           path: '/tenants',
-          label: 'Khách hàng & API',
+          labelKey: 'tenant_ui.customers_title',
           icon: sidebarIcons.tenant,
         },
         {
@@ -675,6 +677,11 @@ export function MainLayout() {
       id: 'observe',
       labelKey: 'nav_groups.observe',
       items: [
+        {
+          path: '/tasks',
+          labelKey: 'tenant_ui.warehouse',
+          icon: sidebarIcons.warehouse,
+        },
         {
           path: '/quota',
           labelKey: 'nav.quota_management',

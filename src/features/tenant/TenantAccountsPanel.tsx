@@ -1,83 +1,566 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Modal } from '@/components/ui/Modal';
+import { IconSearch, IconExternalLink } from '@/components/ui/icons';
 import { copyToClipboard } from '@/utils/clipboard';
 import { tenantRequest } from './tenantApi';
 import styles from './TenantAccountsPanel.module.scss';
 
-type Kind = 'text'|'image'|'video';
-type User = {id:string;name:string;app_name?:string;status:string;monthly_limit:number};
-type Key = {id:string;user_id:string;prefix:string;status:string};
-type Model = {id:string;label:string;kind:Kind;enabled:boolean};
-type Default = {user_id:string;kind:string;route_id:string};
-type Catalog = {id:string;provider:string;image_generation?:boolean};
-type Summary = {total:number;queued:number;running:number;completed:number;failed:number;unknown:number;charged_credits:number;reserved_credits:number;by_kind:Record<string,number>};
-type Task = {id:string;model:string;type:string;status:string;created_at:string;error?:string};
-const kinds:Kind[]=['text','image','video'];
-const names:Record<Kind,string>={text:'Văn bản',image:'Hình ảnh',video:'Video'};
+type Kind = 'text' | 'image' | 'video';
+type User = { id: string; name: string; app_name?: string; status: string; monthly_limit: number };
+type Key = { id: string; user_id: string; prefix: string; status: string };
+type Model = { id: string; label: string; kind: Kind; enabled: boolean };
+type Default = { user_id: string; kind: string; route_id: string };
+type Catalog = { id: string; provider: string; image_generation?: boolean };
+type Summary = {
+  total: number;
+  queued: number;
+  running: number;
+  completed: number;
+  failed: number;
+  charged_credits: number;
+  reserved_credits: number;
+};
+type Task = { id: string; model: string; type: string; status: string; created_at: string };
+type Props = {
+  users: User[];
+  keys: Key[];
+  models: Model[];
+  defaults: Default[];
+  refresh: () => Promise<void>;
+  openTasks: (userId: string) => void;
+  createSignal: number;
+};
+const kinds: Kind[] = ['text', 'image', 'video'];
 
-export function TenantAccountsPanel({users,keys,models,defaults,refresh,openTasks,createSignal}:{users:User[];keys:Key[];models:Model[];defaults:Default[];refresh:()=>Promise<void>;openTasks:(userId:string)=>void;createSignal:number}) {
- const [creating,setCreating]=useState(false);
- const [name,setName]=useState(''),[appName,setAppName]=useState(''),[quota,setQuota]=useState(1000),[rpm,setRpm]=useState(60);
- const [chosen,setChosen]=useState<Record<Kind,string>>({text:'',image:'',video:''});
- const [price,setPrice]=useState<Record<Kind,number>>({text:1,image:1,video:1});
- const [catalog,setCatalog]=useState<Catalog[]>([]),[catalogError,setCatalogError]=useState('');
- const [selected,setSelected]=useState(''),[summary,setSummary]=useState<Summary|null>(null),[recent,setRecent]=useState<Task[]>([]);
- const [secret,setSecret]=useState(''),[error,setError]=useState(''),[detailError,setDetailError]=useState(''),[busy,setBusy]=useState(false);
- const [search,setSearch]=useState('');
- const [keySecrets,setKeySecrets]=useState<{account:string;values:Record<string,string>}>();
- const [keyError,setKeyError]=useState('');
- const [copyFeedback,setCopyFeedback]=useState<{id:string;ok:boolean}>();
- useEffect(()=>{
-  if(!selected)return;
-  let alive=true;
-  setKeySecrets(undefined);
-  setKeyError('');
-  setCopyFeedback(undefined);
-  void tenantRequest<{data:Record<string,string>}>(`/accounts/${encodeURIComponent(selected)}/key-secrets`)
-   .then(r=>{if(alive)setKeySecrets({account:selected,values:r.data})})
-   .catch(()=>{if(alive)setKeyError('Không tải được khóa API đầy đủ.')});
-  return()=>{alive=false};
- },[selected,keys]);
- const copyKey=async(id:string,value:string)=>setCopyFeedback({id,ok:await copyToClipboard(value)});
- useEffect(()=>{if(createSignal>0)setCreating(true)},[createSignal]);
- useEffect(()=>{let alive=true;if(creating){setCatalogError('');void tenantRequest<{data:Catalog[]}>('/catalog').then(r=>{if(alive)setCatalog(r.data||[])}).catch(e=>{if(alive)setCatalogError(String(e))});}return()=>{alive=false}},[creating]);
- useEffect(()=>{let alive=true;if(!selected){setSummary(null);setRecent([]);return}setDetailError('');void Promise.all([
-   tenantRequest<Summary>(`/accounts/${encodeURIComponent(selected)}/overview`),
-   tenantRequest<{data:Task[]}>(`/tasks?user_id=${encodeURIComponent(selected)}&limit=8`)
- ]).then(([a,b])=>{if(alive){setSummary(a);setRecent(b.data||[])}}).catch(e=>{if(alive)setDetailError(String(e))});return()=>{alive=false}},[selected,users]);
- const create=async(e:FormEvent)=>{
-  e.preventDefault();if(busy)return;
-  const selectedModels=kinds.filter(k=>chosen[k]).map(kind=>({kind,upstream_model:chosen[kind],price_credits:price[kind]}));
-  if(chosen.image&&!catalog.some(m=>m.id===chosen.image&&m.image_generation)){
-   setError('Model đã chọn không hỗ trợ tạo ảnh. Hãy chọn model ảnh khác hoặc chọn Không cấp.');return;
-  }
-  if(!selectedModels.length){setError('Hãy chọn ít nhất một mô hình.');return}
-  if(selectedModels.some(m=>!Number.isSafeInteger(m.price_credits)||m.price_credits<0)){setError('Giá credit phải là số nguyên không âm.');return}
-  setBusy(true);setError('');
-  try{
-   const r=await tenantRequest<{user:User;api_key:string}>('/accounts','POST',{name,app_name:appName,monthly_limit:quota,requests_per_minute:rpm,models:selectedModels});
-   setSecret(r.api_key);setSelected(r.user.id);setCreating(false);setName('');setAppName('');setChosen({text:'',image:'',video:''});await refresh();
-  }catch(err){setError(err instanceof Error?err.message:String(err))}finally{setBusy(false)}
- };
- const active=users.find(u=>u.id===selected);
- const format=(n:number|undefined)=>n===undefined?'—':n.toLocaleString('vi-VN');
- return <div className={styles.root}>
-  <div className={styles.top}><div><h2>Tài khoản sử dụng API</h2><p>Tạo tài khoản, chọn model và theo dõi hoạt động trong cùng một nơi.</p></div><button className="btn btn-primary" onClick={()=>{setCreating(x=>!x);setError('')}}>+ Tạo tài khoản</button></div>
-  {secret&&<div className={styles.secret}><strong>API Key đã tạo</strong><code>{secret}</code><button className="btn btn-secondary" onClick={()=>void copyKey("new",secret)}>{copyFeedback?.id==="new"?(copyFeedback.ok?"Đã sao chép":"Thử sao chép lại"):"Sao chép khóa"}</button><button className="btn btn-secondary" onClick={()=>setSecret('')}>Tôi đã lưu</button></div>}
-  {creating&&<form className={styles.form} onSubmit={e=>void create(e)}><h3>Tạo tài khoản và chọn AI</h3><div className={styles.fields}><label>Tên tài khoản<input required maxLength={100} value={name} onChange={e=>setName(e.target.value)} placeholder="VD: Shop Minh"/></label><label>Tên ứng dụng<input maxLength={120} value={appName} onChange={e=>setAppName(e.target.value)} placeholder="Không bắt buộc"/></label><label>Credit/tháng<input min={0} type="number" value={quota} onChange={e=>setQuota(Number(e.target.value))}/></label><label>Yêu cầu/phút<input type="number" min={1} max={10000} value={rpm} onChange={e=>setRpm(Number(e.target.value))}/></label></div><div className={styles.choices}>{kinds.map(kind=><section key={kind}><h4>{names[kind]}</h4><label>Chọn mô hình<select aria-label={`Mô hình ${names[kind].toLowerCase()}`} value={chosen[kind]} onChange={e=>setChosen(old=>({...old,[kind]:e.target.value}))}><option value="">Không cấp</option>{catalog.filter(m=>kind!=='image'||m.image_generation).map(m=><option key={m.id} value={m.id}>{m.id} ({m.provider})</option>)}</select></label><label>Credit/yêu cầu<input disabled={!chosen[kind]} type="number" min={0} value={price[kind]} onChange={e=>setPrice(old=>({...old,[kind]:Number(e.target.value)}))}/></label>{kind==='image'&&!catalog.some(m=>m.image_generation)&&<small>Chưa có model hỗ trợ tạo ảnh trong danh mục CLI. Bạn có thể tạo tài khoản với model văn bản.</small>}{kind==='video'&&<small>Video tenant chưa xử lý tác vụ thực; sẽ trả 501 cho đến khi adapter sẵn sàng.</small>}</section>)}</div><p className={styles.hint}>Model được liệt kê từ CLI, nhưng khả năng Text/Ảnh/Video phải xác minh riêng. Tạo tài khoản không phát sinh tác vụ AI có phí.</p>{catalogError&&<p className={styles.error}>{catalogError}</p>}{error&&<p role="alert" className={styles.error}>{error}</p>}<button className="btn btn-primary" disabled={busy||catalog.length===0}>{busy?'Đang tạo…':'Tạo tài khoản + cấp mô hình + API Key'}</button><button type="button" className="btn btn-secondary" onClick={()=>setCreating(false)}>Hủy</button></form>}
-  <div className={styles.columns}><section className={styles.list}><h3>Tài khoản ({users.length})</h3><input aria-label="Tìm tài khoản" placeholder="Tìm khách hàng…" value={search} onChange={e=>setSearch(e.target.value)}/>{users.filter(u=>(u.name+' '+(u.app_name||'')).toLowerCase().includes(search.toLowerCase())).map(u=><button key={u.id} className={`${styles.item} ${selected===u.id?styles.selected:''}`} onClick={()=>setSelected(u.id)}><strong>{u.name}</strong><small>{u.app_name||u.id.slice(0,12)} · {u.status==='active'?'Đang hoạt động':'Đã khóa'}</small></button>)}{users.length===0&&<p>Chưa có tài khoản.</p>}</section>
-  <section className={styles.detail}>{active?<><div className={styles.top}><div><h3>{active.name}</h3><p>{active.app_name||'Tài khoản API'} · {active.status}</p></div><button className="btn btn-secondary" onClick={()=>openTasks(active.id)}>Xem tất cả tác vụ</button></div>{detailError&&<p role="alert" className={styles.error}>{detailError}</p>}<div className={styles.metrics}>{[['Tổng tác vụ',summary?.total],['Hoàn tất',summary?.completed],['Thất bại',summary?.failed],['Đang chờ/chạy',(summary?.queued||0)+(summary?.running||0)],['Credit đã tính',summary?.charged_credits],['Credit giữ trước',summary?.reserved_credits]].map(([label,n])=><div key={label}><span>{label}</span><strong>{format(n as number|undefined)}</strong></div>)}</div><h4>Mô hình được cấp</h4><div className={styles.grants}>{kinds.map(kind=>{const d=defaults.find(d=>d.user_id===active.id&&d.kind===kind);const m=models.find(m=>m.id===d?.route_id);return <div key={kind}><span>{names[kind]}</span><strong>{m?.label||'Chưa cấp'}</strong></div>})}</div><h4>Khóa API ({keys.filter(k=>k.user_id===active.id).length})</h4>{keyError&&<p role="alert" className={styles.error}>{keyError}</p>}
-  {keys.filter(k=>k.user_id===active.id).map(k=>{
-    const values=keySecrets?.account===active.id?keySecrets.values:undefined;
-    const value=values?.[k.id];
-    return <div className={styles.key} key={k.id}>
-      <div><code>{value||`${k.prefix}••••••`}</code>
-        {!value&&values&&k.status==='active'&&<small>Không có khóa đầy đủ. Có thể cấp khóa mới nếu cần.</small>}
+export function TenantAccountsPanel({
+  users,
+  keys,
+  models,
+  defaults,
+  refresh,
+  openTasks,
+  createSignal,
+}: Props) {
+  const { t } = useTranslation();
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState('');
+  const [appName, setAppName] = useState('');
+  const [quota, setQuota] = useState(1000);
+  const [rpm, setRpm] = useState(60);
+  const [chosen, setChosen] = useState<Record<Kind, string>>({ text: '', image: '', video: '' });
+  const [price, setPrice] = useState<Record<Kind, number>>({ text: 1, image: 1, video: 1 });
+  const [catalog, setCatalog] = useState<Catalog[]>([]);
+  const [catalogError, setCatalogError] = useState('');
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [selected, setSelected] = useState('');
+  const [accountData, setAccountData] = useState<{
+    userId: string;
+    summary: Summary;
+    tasks: Task[];
+  }>();
+  const [secret, setSecret] = useState('');
+  const [error, setError] = useState('');
+  const [detailError, setDetailError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('');
+  const [keySecrets, setKeySecrets] = useState<{
+    account: string;
+    values: Record<string, string>;
+  }>();
+  const [keyError, setKeyError] = useState('');
+  const [copyFeedback, setCopyFeedback] = useState<{ id: string; ok: boolean }>();
+
+  useEffect(() => {
+    if (!users.some((user) => user.id === selected)) {
+      setSelected(users.find((user) => user.status === 'active')?.id || users[0]?.id || '');
+    }
+  }, [users, selected]);
+  useEffect(() => {
+    if (createSignal > 0) setCreating(true);
+  }, [createSignal]);
+  useEffect(() => {
+    if (!selected) return;
+    let active = true;
+    setKeySecrets(undefined);
+    setKeyError('');
+    setCopyFeedback(undefined);
+    void tenantRequest<{ data: Record<string, string> }>(
+      `/accounts/${encodeURIComponent(selected)}/key-secrets`
+    )
+      .then((result) => {
+        if (active) setKeySecrets({ account: selected, values: result.data });
+      })
+      .catch(() => {
+        if (active) setKeyError(t('tenant_ui.keys_error'));
+      });
+    return () => {
+      active = false;
+    };
+  }, [selected, keys, t]);
+  useEffect(() => {
+    if (!creating) return;
+    let active = true;
+    setError('');
+    setCatalogError('');
+    setCatalogLoading(true);
+    void tenantRequest<{ data: Catalog[] }>('/catalog')
+      .then((result) => {
+        if (active) setCatalog(result.data || []);
+      })
+      .catch((failure: unknown) => {
+        if (active) setCatalogError(String(failure));
+      })
+      .finally(() => {
+        if (active) setCatalogLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [creating]);
+  useEffect(() => {
+    if (!selected) return;
+    let active = true;
+    setDetailError('');
+    void Promise.all([
+      tenantRequest<Summary>(`/accounts/${encodeURIComponent(selected)}/overview`),
+      tenantRequest<{ data: Task[] }>(`/tasks?user_id=${encodeURIComponent(selected)}&limit=5`),
+    ])
+      .then(([summary, tasks]) => {
+        if (active) setAccountData({ userId: selected, summary, tasks: tasks.data || [] });
+      })
+      .catch((failure: unknown) => {
+        if (active) setDetailError(String(failure));
+      });
+    return () => {
+      active = false;
+    };
+  }, [selected, users]);
+
+  const create = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    const selectedModels = kinds
+      .filter((kind) => chosen[kind])
+      .map((kind) => ({
+        kind,
+        upstream_model: chosen[kind],
+        price_credits: price[kind],
+      }));
+    if (
+      chosen.image &&
+      !catalog.some((model) => model.id === chosen.image && model.image_generation)
+    ) {
+      setError(t('tenant_ui.image_invalid'));
+      return;
+    }
+    if (!selectedModels.length) {
+      setError(t('tenant_ui.model_required'));
+      return;
+    }
+    if (
+      selectedModels.some(
+        (model) => !Number.isSafeInteger(model.price_credits) || model.price_credits < 0
+      )
+    ) {
+      setError(t('tenant_ui.price_invalid'));
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const result = await tenantRequest<{ user: User; api_key: string }>('/accounts', 'POST', {
+        name,
+        app_name: appName,
+        monthly_limit: quota,
+        requests_per_minute: rpm,
+        models: selectedModels,
+      });
+      setSecret(result.api_key);
+      setCreating(false);
+      setName('');
+      setAppName('');
+      setChosen({ text: '', image: '', video: '' });
+      await refresh();
+      setSelected(result.user.id);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const copyKey = async (id: string, value: string) =>
+    setCopyFeedback({ id, ok: await copyToClipboard(value) });
+  const active = users.find((user) => user.id === selected);
+  const details = accountData?.userId === selected ? accountData : undefined;
+  const summary = details?.summary;
+  const visibleUsers = users.filter(
+    (user) =>
+      (user.name + ' ' + (user.app_name || '')).toLowerCase().includes(search.toLowerCase()) &&
+      (!status || user.status === status)
+  );
+  const accountKeys = keys.filter((key) => key.user_id === selected);
+  const format = (value?: number) => (value === undefined ? '—' : value.toLocaleString('vi-VN'));
+  const accountStatus = (value: string) =>
+    t(
+      value === 'active'
+        ? 'tenant_ui.active'
+        : value === 'deleted'
+          ? 'tenant_ui.deleted'
+          : 'tenant_ui.disabled'
+    );
+
+  return (
+    <div className={styles.root}>
+      {error && !creating && (
+        <p role="alert" className={styles.error}>
+          {error}
+        </p>
+      )}
+      {secret && (
+        <section className={styles.secret}>
+          <strong>{t('tenant_ui.key_created')}</strong>
+          <code>{secret}</code>
+          <div className={styles.actions}>
+            <button className="btn btn-secondary" onClick={() => void copyKey('new', secret)}>
+              {t(
+                copyFeedback?.id === 'new' && copyFeedback.ok
+                  ? 'tenant_ui.copied'
+                  : 'tenant_ui.copy_key'
+              )}
+            </button>
+            <button className="btn btn-ghost" onClick={() => setSecret('')}>
+              {t('tenant_ui.saved')}
+            </button>
+          </div>
+        </section>
+      )}
+      <div className={styles.columns}>
+        <aside className={styles.list}>
+          <div className={styles.listHeading}>
+            <h2>{t('tenant_ui.customers')}</h2>
+            <span>{users.length}</span>
+          </div>
+          <div className={styles.search}>
+            <IconSearch size={16} />
+            <input
+              aria-label={t('tenant_ui.find_customer')}
+              placeholder={t('tenant_ui.find_customer')}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+          <select
+            className={styles.statusFilter}
+            aria-label={t('tenant_ui.customer_status')}
+            value={status}
+            onChange={(event) => setStatus(event.target.value)}
+          >
+            <option value="">{t('tenant_ui.all_statuses')}</option>
+            <option value="active">{t('tenant_ui.active')}</option>
+            <option value="disabled">{t('tenant_ui.disabled')}</option>
+            <option value="deleted">{t('tenant_ui.deleted')}</option>
+          </select>
+          <div className={styles.customerList}>
+            {visibleUsers.map((user) => (
+              <button
+                key={user.id}
+                type="button"
+                className={`${styles.item} ${selected === user.id ? styles.selected : ''}`}
+                aria-pressed={selected === user.id}
+                onClick={() => setSelected(user.id)}
+              >
+                <span className={styles.avatar} aria-hidden="true">
+                  {user.name.slice(0, 1).toUpperCase()}
+                </span>
+                <span className={styles.customerName}>
+                  <strong>{user.name}</strong>
+                  <small>{user.app_name || user.id.slice(0, 12)}</small>
+                </span>
+                <span
+                  className={styles.statusDot}
+                  data-active={user.status === 'active'}
+                  title={accountStatus(user.status)}
+                  aria-label={accountStatus(user.status)}
+                />
+              </button>
+            ))}
+            {!visibleUsers.length && <p className={styles.empty}>{t('tenant_ui.no_customers')}</p>}
+          </div>
+        </aside>
+        <section className={styles.detail} aria-label={t('tenant_ui.customer_details')}>
+          {active ? (
+            <>
+              <header className={styles.detailHeader}>
+                <div className={styles.identity}>
+                  <span className={styles.avatar} aria-hidden="true">
+                    {active.name.slice(0, 1).toUpperCase()}
+                  </span>
+                  <div>
+                    <h2>{active.name}</h2>
+                    <p>{active.app_name || t('tenant_ui.api_account')}</p>
+                  </div>
+                </div>
+                <span className={styles.status} data-active={active.status === 'active'}>
+                  {accountStatus(active.status)}
+                </span>
+              </header>
+              {detailError && (
+                <p role="alert" className={styles.error}>
+                  {detailError}
+                </p>
+              )}
+              <div className={styles.metrics}>
+                {[
+                  [t('tenant_ui.tasks_total'), summary?.total],
+                  [t('tenant_ui.tasks_completed'), summary?.completed],
+                  [t('tenant_ui.tasks_failed'), summary?.failed],
+                  [t('tenant_ui.credit_charged'), summary?.charged_credits],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <span>{label}</span>
+                    <strong>{format(value as number | undefined)}</strong>
+                  </div>
+                ))}
+              </div>
+              <section className={styles.section}>
+                <div className={styles.sectionHeading}>
+                  <h3>{t('tenant_ui.api_keys')}</h3>
+                  <span>{accountKeys.length}</span>
+                </div>
+                {keyError && (
+                  <p role="alert" className={styles.error}>
+                    {keyError}
+                  </p>
+                )}
+                {!accountKeys.length && <p className={styles.hint}>{t('tenant_ui.no_keys')}</p>}
+                {accountKeys.map((key) => {
+                  const values = keySecrets?.account === active.id ? keySecrets.values : undefined;
+                  const value = values?.[key.id];
+                  return (
+                    <div className={styles.key} key={key.id}>
+                      <div className={styles.keyValue}>
+                        <code>{value || `${key.prefix}••••••`}</code>
+                        <small>
+                          {key.status === 'active' ? t('tenant_ui.active') : t('tenant_ui.revoked')}
+                        </small>
+                        {!value && values && key.status === 'active' && (
+                          <small>{t('tenant_ui.legacy_key')}</small>
+                        )}
+                      </div>
+                      {value && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => void copyKey(key.id, value)}
+                        >
+                          {t(
+                            copyFeedback?.id === key.id
+                              ? copyFeedback.ok
+                                ? 'tenant_ui.copied'
+                                : 'tenant_ui.copy_retry'
+                              : 'tenant_ui.copy_key'
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </section>
+              <div className={styles.accountSettings}>
+                <section className={styles.section}>
+                  <h3>{t('tenant_ui.assigned_models')}</h3>
+                  <div className={styles.grants}>
+                    {kinds.map((kind) => {
+                      const entry = defaults.find(
+                        (item) => item.user_id === active.id && item.kind === kind
+                      );
+                      return (
+                        <div key={kind}>
+                          <span>{t(`tenant_ui.${kind}`)}</span>
+                          <strong>
+                            {models.find((model) => model.id === entry?.route_id)?.label ||
+                              t('tenant_ui.not_assigned')}
+                          </strong>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+                <section className={styles.section}>
+                  <h3>{t('tenant_ui.usage')}</h3>
+                  <div className={styles.grants}>
+                    <div>
+                      <span>{t('tenant_ui.monthly_credit')}</span>
+                      <strong>
+                        {active.monthly_limit
+                          ? format(active.monthly_limit)
+                          : t('tenant_ui.unlimited')}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>{t('tenant_ui.credit_reserved')}</span>
+                      <strong>{format(summary?.reserved_credits)}</strong>
+                    </div>
+                    <div>
+                      <span>{t('tenant_ui.pending')}</span>
+                      <strong>{summary ? format(summary.queued + summary.running) : '—'}</strong>
+                    </div>
+                  </div>
+                </section>
+              </div>
+              <section className={styles.section}>
+                <div className={styles.sectionHeading}>
+                  <h3>{t('tenant_ui.recent_activity')}</h3>
+                  <button className="btn btn-ghost" onClick={() => openTasks(active.id)}>
+                    {t('tenant_ui.open_warehouse')}{' '}
+                    <IconExternalLink size={14} aria-hidden="true" />
+                  </button>
+                </div>
+                {!details ? (
+                  <p className={styles.hint}>{t('tenant_ui.loading')}</p>
+                ) : !details.tasks.length ? (
+                  <p className={styles.hint}>{t('tenant_ui.no_recent')}</p>
+                ) : (
+                  <div className={styles.recent}>
+                    {details.tasks.map((task) => (
+                      <div key={task.id}>
+                        <strong title={task.model}>{task.model}</strong>
+                        <time>{new Date(task.created_at).toLocaleString('vi-VN')}</time>
+                        <span>
+                          {t(`tenant_ui.task_status.${task.status}`, { defaultValue: task.status })}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </>
+          ) : (
+            <div className={styles.empty}>{t('tenant_ui.select_customer')}</div>
+          )}
+        </section>
       </div>
-      <span>{k.status}</span>
-      {value&&<button type="button" className="btn btn-secondary" onClick={()=>void copyKey(k.id,value)}>
-        {copyFeedback?.id===k.id?(copyFeedback.ok?'Đã sao chép':'Thử sao chép lại'):'Sao chép khóa'}
-      </button>}
-    </div>;
-  })}<div className={styles.top}><h4>Tác vụ gần đây</h4><button className="btn btn-secondary" onClick={()=>openTasks(active.id)}>Mở kho tác vụ</button></div>{recent.length===0?<p className={styles.hint}>Chưa có tác vụ nào trong dữ liệu tenant.</p>:<div className={styles.recent}>{recent.map(j=><div key={j.id}><span>{new Date(j.created_at).toLocaleString('vi-VN')}</span><strong>{j.model}</strong><span>{j.status}</span></div>)}</div>}</>:<div className={styles.empty}>Chọn tài khoản bên trái để xem lượt sử dụng, model, credit, tác vụ và lỗi.</div>}</section></div>
- </div>
+      <Modal
+        open={creating}
+        title={t('tenant_ui.create_customer')}
+        width={920}
+        onClose={() => setCreating(false)}
+        closeDisabled={busy}
+      >
+        <form className={styles.form} onSubmit={(event) => void create(event)}>
+          <div className={styles.fields}>
+            <label>
+              {t('tenant_ui.account_name')}
+              <input
+                required
+                maxLength={100}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </label>
+            <label>
+              {t('tenant_ui.app_name')}
+              <input
+                maxLength={120}
+                value={appName}
+                onChange={(event) => setAppName(event.target.value)}
+              />
+            </label>
+            <label>
+              {t('tenant_ui.monthly_credit')}
+              <input
+                min={0}
+                type="number"
+                value={quota}
+                onChange={(event) => setQuota(Number(event.target.value))}
+              />
+            </label>
+            <label>
+              {t('tenant_ui.requests_per_minute')}
+              <input
+                type="number"
+                min={1}
+                max={10000}
+                value={rpm}
+                onChange={(event) => setRpm(Number(event.target.value))}
+              />
+            </label>
+          </div>
+          <div className={styles.choices}>
+            {kinds.map((kind) => (
+              <section key={kind}>
+                <h3>{t(`tenant_ui.${kind}`)}</h3>
+                <label>
+                  {t('tenant_ui.choose_model')}
+                  <select
+                    aria-label={`${t('tenant_ui.choose_model')} ${t(`tenant_ui.${kind}`)}`}
+                    value={chosen[kind]}
+                    onChange={(event) =>
+                      setChosen((old) => ({ ...old, [kind]: event.target.value }))
+                    }
+                  >
+                    <option value="">{t('tenant_ui.not_assigned')}</option>
+                    {catalog
+                      .filter((model) => kind !== 'image' || model.image_generation)
+                      .map((model) => (
+                        <option key={model.id} value={model.id}>
+                          {model.id} ({model.provider})
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label>
+                  {t('tenant_ui.credit_per_request')}
+                  <input
+                    disabled={!chosen[kind]}
+                    type="number"
+                    min={0}
+                    value={price[kind]}
+                    onChange={(event) =>
+                      setPrice((old) => ({ ...old, [kind]: Number(event.target.value) }))
+                    }
+                  />
+                </label>
+                {kind === 'video' && <small>{t('tenant_ui.video_notice')}</small>}
+                {kind === 'image' &&
+                  !catalogLoading &&
+                  !catalog.some((model) => model.image_generation) && (
+                    <small>{t('tenant_ui.image_notice')}</small>
+                  )}
+              </section>
+            ))}
+          </div>
+          {catalogLoading && <p role="status">{t('tenant_ui.loading')}</p>}
+          {catalogError && (
+            <p role="alert" className={styles.error}>
+              {catalogError}
+            </p>
+          )}
+          {error && (
+            <p role="alert" className={styles.error}>
+              {error}
+            </p>
+          )}
+          <div className={styles.actions}>
+            <button
+              className="btn btn-secondary"
+              type="button"
+              disabled={busy}
+              onClick={() => setCreating(false)}
+            >
+              {t('tenant_ui.cancel')}
+            </button>
+            <button
+              className="btn btn-primary"
+              disabled={busy || catalogLoading || !catalog.length}
+            >
+              {t(busy ? 'tenant_ui.creating' : 'tenant_ui.create_customer')}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
 }
