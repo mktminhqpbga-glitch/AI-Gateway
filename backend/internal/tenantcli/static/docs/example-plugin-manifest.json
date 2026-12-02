@@ -1,0 +1,25 @@
+{
+  "manifest_version": "0.1",
+  "id": "example-cliproxy",
+  "version": "0.1.0",
+  "engine": "cliproxyapi",
+  "provider": "codex",
+  "description": "Ví dụ metadata; không cài mã, không tự gửi AI",
+  "models": [
+    {
+      "id": "example-text",
+      "kind": "text",
+      "upstream_model": "model-placeholder",
+      "pool_id": "codex-demo",
+      "actions": ["generate"],
+      "accepted_mime_types": [],
+      "roles": [],
+      "max_references": 0,
+      "max_concurrent": 2,
+      "async_jobs": false,
+      "polling": false,
+      "supports_cancel": false,
+      "supports_idempotency": false
+    }
+  ]
+}

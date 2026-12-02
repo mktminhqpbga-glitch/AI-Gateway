@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -34,6 +34,8 @@ export function PluginResourcePage() {
   const params = useParams<{ pluginId: string; menuIndex: string }>();
   const connectionStatus = useAuthStore((state) => state.connectionStatus);
   const apiBase = useAuthStore((state) => state.apiBase);
+  const managementKey = useAuthStore((state) => state.managementKey);
+  const requestVersion = useRef(0);
 
   const [data, setData] = useState<PluginListResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -44,7 +46,14 @@ export function PluginResourcePage() {
   const menuIndex = useMemo(() => parseMenuIndex(params.menuIndex), [params.menuIndex]);
 
   const loadResource = useCallback(async () => {
+    const version = ++requestVersion.current;
+    const isCurrent = () => {
+      const auth = useAuthStore.getState();
+      return version === requestVersion.current && auth.apiBase === apiBase &&
+        auth.managementKey === managementKey && auth.connectionStatus === 'connected';
+    };
     if (!connected) {
+      setData(null);
       setLoading(false);
       setError(t('notification.connection_required'));
       return;
@@ -54,22 +63,24 @@ export function PluginResourcePage() {
     setError('');
     try {
       const plugins = await pluginsApi.list();
-      setData(plugins);
+      if (isCurrent()) setData(plugins);
     } catch (err: unknown) {
+      if (!isCurrent()) return;
       setError(
         hasStatus(err, 404)
           ? t('plugin_management.unsupported_backend')
           : getErrorMessage(err, t('plugin_resource.load_failed'))
       );
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [connected, t]);
+  }, [apiBase, connected, managementKey, t]);
 
   useHeaderRefresh(loadResource, connected);
 
   useEffect(() => {
     void loadResource();
+    return () => { requestVersion.current += 1; };
   }, [loadResource]);
 
   useEffect(() => {

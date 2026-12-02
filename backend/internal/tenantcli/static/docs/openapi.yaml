@@ -1,0 +1,413 @@
+openapi: 3.1.0
+info:
+  title: CLIProxyAPI Native Multi-Tenant API
+  version: 0.1.0-dev
+  description: Native handlers on the same CLIProxyAPI process and port.
+servers:
+  - url: http://127.0.0.1:8317
+paths:
+  /v1/models:
+    get:
+      summary: Tenant-scoped OpenAI model list (legacy keys retain the existing path)
+      description: An agw_ key only receives its own enabled model grants. Legacy credentials continue through the pre-existing CLI authentication and model-list pipeline.
+      security: [{tenantKey: []}]
+      responses:
+        '200': {description: OpenAI-compatible filtered models}
+        '401': {description: Invalid, expired or revoked scoped key}
+  /v1/models/{model}:
+    get:
+      summary: Tenant-scoped OpenAI model detail
+      description: Returns a model only if it is enabled and granted to the calling tenant key. Otherwise returns 404 without leaking other customers' model access.
+      security: [{tenantKey: []}]
+      parameters:
+        - {name: model, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Model permitted for this key}
+        '401': {description: Invalid, expired or revoked scoped key}
+        '404': {description: Model missing or not granted}
+  /v1/chat/completions:
+    post:
+      summary: Existing legacy endpoint; tenant keys currently fail closed
+      description: The asynchronous native tenant executor is not yet wire-compatible with streaming and synchronous OpenAI chat; agw_ keys currently return HTTP 501 without forwarding upstream.
+      security: [{tenantKey: []}]
+      responses:
+        '501': {description: Tenant synchronous adapter not yet verified}
+  /v1/images/generations:
+    post:
+      summary: Existing legacy endpoint; tenant keys currently fail closed
+      description: agw_ keys currently return HTTP 501. Use /v1/tenant/models/{model}/image/generate for a metered asynchronous task.
+      security: [{tenantKey: []}]
+      responses:
+        '501': {description: Tenant image compatibility not yet verified}
+  /v1/videos:
+    post:
+      summary: Existing legacy endpoint; tenant keys currently fail closed
+      description: agw_ keys currently return HTTP 501 until polling and storage are verified.
+      security: [{tenantKey: []}]
+      responses:
+        '501': {description: Tenant video compatibility not yet verified}
+  /v1/tenant/models:
+    get:
+      summary: List models available to a tenant
+      security: [{tenantKey: []}]
+      responses:
+        '200': {description: Filtered models}
+        '401': {description: Bad tenant API Key}
+  /v1/tenant/models/{model}/{kind}/{action}:
+    post:
+      summary: Submit tenant model job
+      description: Text and image generation supported; media references/video fail closed.
+      security: [{tenantKey: []}]
+      parameters:
+        - {name: model, in: path, required: true, schema: {type: string}}
+        - {name: kind, in: path, required: true, schema: {type: string, enum: [text, image, video]}}
+        - {name: action, in: path, required: true, schema: {type: string, enum: [generate, edit]}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 8, maxLength: 128}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                prompt: {type: string}
+                messages: {type: array, items: {type: object}}
+      responses:
+        '202': {description: Queued job ID}
+        '403': {description: Model denied}
+        '409': {description: Duplicate request conflict}
+        '429': {description: Quota exceeded}
+        '501': {description: Media adapter unverified}
+  /v1/tenant/default/{kind}/{action}:
+    post:
+      summary: Submit with the user's default model for kind
+      security: [{tenantKey: []}]
+      parameters:
+        - {name: kind, in: path, required: true, schema: {type: string, enum: [text, image, video]}}
+        - {name: action, in: path, required: true, schema: {type: string}}
+      responses:
+        '202': {description: Job accepted}
+  /v1/tenant/jobs/{job}:
+    get:
+      summary: Read only jobs owned by the calling API Key
+      security: [{tenantKey: []}]
+      parameters:
+        - {name: job, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Job and output}
+        '404': {description: Job not found or not owned by caller}
+  /v1/tenant/jobs/{job}/cancel:
+    post:
+      summary: Cancel an owned job that has not started upstream
+      security: [{tenantKey: []}]
+      parameters:
+        - {name: job, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Cancelled and reserved credits released}
+        '409': {description: Already running or terminal}
+  /v0/management/tenants/users:
+    get:
+      summary: List tenants
+      security: [{managementKey: []}]
+      responses:
+        '200': {description: User list}
+    post:
+      summary: Create tenant
+      security: [{managementKey: []}]
+      responses:
+        '201': {description: Created user}
+  /v0/management/tenants/users/{user}:
+    delete:
+      summary: Soft delete a user, revoke keys and pending work, retain billing audit
+      security: [{managementKey: []}]
+      parameters:
+        - {name: user, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Disabled user and revoked all client keys}
+  /v0/management/tenants/users/{user}/quota:
+    post:
+      summary: Change monthly credit quota
+      security: [{managementKey: []}]
+      parameters:
+        - {name: user, in: path, required: true, schema: {type: string}}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [monthly_limit]
+              properties:
+                monthly_limit: {type: integer, minimum: 0, description: Zero means unlimited}
+      responses:
+        '200': {description: Quota updated}
+  /v0/management/tenants/users/{user}/status:
+    post:
+      summary: Disable or reactivate a non-deleted user
+      security: [{managementKey: []}]
+      parameters:
+        - {name: user, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: User status updated}
+        '409': {description: Soft-deleted user cannot reactivate}
+  /v0/management/tenants/users/{user}/keys:
+    post:
+      summary: Issue API Key; plaintext secret returned once
+      security: [{managementKey: []}]
+      parameters:
+        - {name: user, in: path, required: true, schema: {type: string}}
+      responses:
+        '201': {description: New key one-time secret}
+  /v0/management/tenants/keys:
+    get:
+      summary: List key metadata only; never secret or hash
+      security: [{managementKey: []}]
+      responses:
+        '200': {description: Key metadata}
+  /v0/management/tenants/keys/{key}/revoke:
+    post:
+      summary: Revoke API Key, cancel its queued work
+      security: [{managementKey: []}]
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Revoked}
+  /v0/management/tenants/keys/{key}/rate:
+    post:
+      summary: Change per-key sliding-window RPM limit
+      security: [{managementKey: []}]
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Rate updated}
+  /v0/management/tenants/models:
+    get:
+      security: [{managementKey: []}]
+      responses:
+        '200': {description: Models}
+    post:
+      security: [{managementKey: []}]
+      responses:
+        '201': {description: Model upserted}
+  /v0/management/tenants/grants:
+    get:
+      security: [{managementKey: []}]
+      responses:
+        '200': {description: Grants}
+    post:
+      security: [{managementKey: []}]
+      responses:
+        '200': {description: Grant updated}
+  /v0/management/tenants/defaults:
+    get:
+      security: [{managementKey: []}]
+      responses:
+        '200': {description: Per-user defaults for text image video}
+    post:
+      security: [{managementKey: []}]
+      responses:
+        '200': {description: User default model saved}
+  /v0/management/tenants/plugins:
+    get:
+      security: [{managementKey: []}]
+      responses:
+        '200': {description: Plugin manifest list}
+    post:
+      security: [{managementKey: []}]
+      responses:
+        '201': {description: Manifest registered disabled}
+  /v0/management/tenants/plugins/{plugin}/approve:
+    post:
+      summary: Approve reviewed CLI-native manifest metadata only
+      security: [{managementKey: []}]
+      parameters:
+        - {name: plugin, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Approved metadata; route remains disabled}
+  /v0/management/tenants/plugins/{plugin}/disable:
+    post:
+      summary: Disable plugin models and cancel queued jobs
+      security: [{managementKey: []}]
+      parameters:
+        - {name: plugin, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Disabled}
+  /v0/management/tenants/prices:
+    get:
+      security: [{managementKey: []}]
+      responses:
+        '200': {description: Per-user price overrides}
+    post:
+      security: [{managementKey: []}]
+      responses:
+        '200': {description: Price override updated}
+  /v0/management/tenants/jobs:
+    get:
+      security: [{managementKey: []}]
+      responses:
+        '200': {description: Job history}
+  /v0/management/tenants/jobs/{job}/reconcile:
+    post:
+      summary: Manual reconciliation with trusted upstream evidence
+      security: [{managementKey: []}]
+      parameters:
+        - {name: job, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Released or settled once}
+        '409': {description: Job not in unknown/resuming state}
+  /v0/management/tenants/usage:
+    get:
+      security: [{managementKey: []}]
+      responses:
+        '200': {description: Usage / quota}
+  /v0/management/tenants/billing:
+    get:
+      security: [{managementKey: []}]
+      responses:
+        '200': {description: Immutable reservation/settlement/release events}
+  /v0/management/tenants/overview:
+    get:
+      security: [{managementKey: []}]
+      responses:
+        '200': {description: Current tenant platform counts and mode}
+  /v1/tenant/capabilities:
+    get:
+      summary: List actual capabilities of models permitted for this key
+      security: [{tenantKey: []}]
+      responses:
+        '200': {description: Per-key capability list}
+  /v1/tenant/jobs:
+    get:
+      summary: List only jobs owned by this API Key
+      security: [{tenantKey: []}]
+      responses:
+        '200': {description: At most 500 recent owned jobs}
+  /v1/tenant/usage:
+    get:
+      summary: Current month credits used or reserved by this key
+      security: [{tenantKey: []}]
+      responses:
+        '200': {description: Key-level usage}
+  /v1/tenant/quota:
+    get:
+      summary: Combined customer and key monthly quota policy
+      security: [{tenantKey: []}]
+      responses:
+        '200': {description: Quota limits and current reserved usage}
+  /v0/management/tenants/users/{user}/keys/scoped:
+    post:
+      summary: Create one scoped key (deny-all until model grants are assigned)
+      security: [{managementKey: []}]
+      parameters:
+        - {name: user, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+                monthly_limit: {type: integer, minimum: 0}
+                requests_per_minute: {type: integer, minimum: 1, maximum: 10000}
+                expires_at: {type: string, format: date-time}
+      responses:
+        '201': {description: One-time plaintext API key; copy immediately}
+  /v0/management/tenants/keys/{key}/grants:
+    get:
+      summary: Read explicitly assigned model permissions for a scoped key
+      security: [{managementKey: []}]
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Key grants}
+    post:
+      summary: Grant or revoke one model for a scoped key
+      security: [{managementKey: []}]
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [route_id, enabled]
+              properties:
+                route_id: {type: string}
+                enabled: {type: boolean}
+      responses:
+        '200': {description: Changed access for subsequent requests}
+  /v0/management/tenants/keys/{key}/defaults:
+    get:
+      summary: Read defaults for a scoped key's text image and video groups
+      security: [{managementKey: []}]
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Key defaults}
+    post:
+      summary: Set default model only if already granted to the key
+      security: [{managementKey: []}]
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Default updated}
+  /v0/management/tenants/keys/{key}/defaults/{kind}:
+    delete:
+      summary: Clear an API key default model by type
+      security: [{managementKey: []}]
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}}
+        - {name: kind, in: path, required: true, schema: {type: string, enum: [text, image, video]}}
+      responses:
+        '200': {description: Default cleared}
+  /v0/management/tenants/keys/{key}/quota:
+    post:
+      summary: Change a key's monthly credit quota without rotating its secret
+      security: [{managementKey: []}]
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Quota updated}
+  /v0/management/tenants/stats:
+    get:
+      summary: DB-grounded stats for native tenant requests and jobs
+      security: [{managementKey: []}]
+      parameters:
+        - {name: range, in: query, schema: {type: string, enum: [all, today, yesterday, 7d, 30d, custom]}}
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, schema: {type: string, format: date-time}}
+      responses:
+        '200': {description: Tenant-only counts, by-model, by-provider and credit totals}
+  /v0/management/tenants/request-logs:
+    get:
+      summary: Safe metadata log without authorization headers or prompts
+      security: [{managementKey: []}]
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0}}
+        - {name: user_id, in: query, schema: {type: string}, description: Filter customer ID}
+        - {name: key_id, in: query, schema: {type: string}, description: Filter API Key ID}
+        - {name: status, in: query, schema: {type: integer, minimum: 100, maximum: 599}}
+        - {name: errors_only, in: query, schema: {type: boolean}, description: HTTP 400 and above}
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, schema: {type: string, format: date-time}}
+      responses:
+        '200': {description: Paginated tenant API request logs}
+  /v0/management/tenants/jobs/{job}:
+    get:
+      summary: Admin-only task details including original stored request, timeline and result
+      security: [{managementKey: []}]
+      parameters:
+        - {name: job, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Task details and persisted result if available}
+  /v0/management/tenants/capabilities:
+    get:
+      summary: Server-side capability availability (unsupported media explicitly false)
+      security: [{managementKey: []}]
+      responses:
+        '200': {description: Actual tenant adapter availability}
+components:
+  securitySchemes:
+    tenantKey: {type: http, scheme: bearer}
+    managementKey: {type: apiKey, in: header, name: X-Management-Key}

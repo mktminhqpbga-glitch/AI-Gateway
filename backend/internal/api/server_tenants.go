@@ -1,0 +1,278 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+
+	"github.com/MoeForge/moego/json"
+	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/tenantcli"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai"
+	log "github.com/sirupsen/logrus"
+)
+
+// setupTenantClientRoutes installs the tenant system inside the SAME CLIProxyAPI process.
+// No sidecar, new browser, extra TCP port or legacy API key migration is required.
+func (s *Server) setupTenantClientRoutes() {
+	if s == nil || s.engine == nil {
+		return
+	}
+	dbPath := filepath.Join(filepath.Dir(s.configFilePath), "tenant-platform", "tenants.db")
+	store, err := tenantcli.Open(dbPath)
+	if err != nil {
+		log.WithError(err).Error("tenant platform unavailable; keeping legacy routes unchanged")
+		return
+	}
+	handler := openai.NewOpenAIAPIHandler(s.handlers)
+	executor := func(ctx context.Context, job tenantcli.Job) (json.RawMessage, int64, string, error) {
+		if job.Kind == "video" {
+			// Video API has a distinct asynchronous lifecycle. Do not POST a request that
+			// cannot yet be resumed and billed reliably.
+			return nil, 0, "", fmt.Errorf("video upstream job adapter is not enabled")
+		}
+		if job.Action == "edit" {
+			return nil, 0, "", fmt.Errorf("image edit requires verified multipart references")
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(job.Input, &payload); err != nil {
+			return nil, 0, "", err
+		}
+		payload["model"] = job.Snapshot.UpstreamModel
+		payload["stream"] = false
+		var path string
+		if job.Kind == "text" {
+			path = "/v1/chat/completions"
+			if _, ok := payload["messages"]; !ok {
+				payload["messages"] = []any{map[string]any{"role": "user", "content": payload["prompt"]}}
+			}
+		} else if job.Kind == "image" {
+			path = "/v1/images/generations"
+			payload["response_format"] = "b64_json"
+		} else {
+			return nil, 0, "", fmt.Errorf("unsupported tenant model kind")
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return nil, 0, "", err
+		}
+		if len(body) > 1024*1024 {
+			return nil, 0, "", fmt.Errorf("request too large")
+		}
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
+		if err != nil {
+			return nil, 0, "", err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		c.Request = req
+		c.Set("userApiKey", "tenant:"+job.KeyID)
+		c.Set("accessProvider", "tenant-native")
+		if job.Kind == "text" {
+			handler.ChatCompletions(c)
+		} else {
+			handler.ImagesGenerations(c)
+		}
+		if rec.Code < 200 || rec.Code >= 300 {
+			return nil, 0, "", fmt.Errorf("upstream HTTP %d", rec.Code)
+		}
+		if rec.Body.Len() > 32*1024*1024 {
+			return nil, 0, "", fmt.Errorf("upstream response too large")
+		}
+		raw := append([]byte(nil), rec.Body.Bytes()...)
+		var response map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &response); err != nil {
+			return nil, 0, "", err
+		}
+		var usage int64
+		if job.Kind == "text" {
+			var u struct {
+				TotalTokens int64 `json:"total_tokens"`
+			}
+			_ = json.Unmarshal(response["usage"], &u)
+			if job.PriceUnit == "request" {
+				usage = 1
+			} else {
+				usage = u.TotalTokens
+			}
+		} else {
+			var arr []any
+			if err := json.Unmarshal(response["data"], &arr); err != nil || len(arr) == 0 {
+				return nil, 0, "", errors.New("upstream image response empty")
+			}
+			if job.PriceUnit == "request" {
+				usage = 1
+			} else {
+				usage = int64(len(arr))
+			}
+		}
+		return raw, usage, "", nil
+	}
+	a := tenantcli.NewAPI(store, executor)
+	s.tenantAPI = a
+	clients := s.engine.Group("/v1/tenant")
+	a.ClientRoutes(clients)
+	s.engine.GET("/management/tenants", func(c *gin.Context) {
+		c.Redirect(http.StatusTemporaryRedirect, "/management/tenants/")
+	})
+	s.engine.GET("/management/tenants/*filepath", func(c *gin.Context) {
+		cfg := s.getConfig()
+		if cfg == nil || cfg.Home.Enabled || cfg.RemoteManagement.DisableControlPanel {
+			c.AbortWithStatus(http.StatusNotFound)
+			return
+		}
+		a.ServeUI(c)
+	})
+	a.Start()
+}
+
+// addTenantAdminRoutes uses the same Management API authentication middleware.
+// Routes are attached only after management availability and secret configuration.
+func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
+	if s == nil || s.tenantAPI == nil {
+		return
+	}
+	group := mgmt.Group("/tenants")
+	s.tenantAPI.AdminRoutes(group)
+	group.POST("/accounts", func(c *gin.Context) {
+		var request tenantcli.AccountCreateRequest
+		if err := c.ShouldBindJSON(&request); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Dữ liệu tạo tài khoản không hợp lệ"})
+			return
+		}
+		if s.handlers == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Chưa thể xác minh model từ CLI"})
+			return
+		}
+		catalog := openai.NewOpenAIAPIHandler(s.handlers).Models()
+		providers := make(map[string]string, len(catalog))
+		for _, entry := range catalog {
+			modelID, _ := entry["id"].(string)
+			provider, _ := entry["owned_by"].(string)
+			if modelID != "" {
+				providers[modelID] = provider
+			}
+		}
+		for i := range request.Models {
+			provider, ok := providers[request.Models[i].UpstreamModel]
+			if !ok {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Model không có trong danh mục CLI hiện tại: " + request.Models[i].UpstreamModel})
+				return
+			}
+			// The /v1/models catalog includes text, image and video IDs together.
+			// Presence in the catalog alone does not prove that ImagesGenerations
+			// accepts a model. Prevent creating enabled, chargeable image routes
+			// that are guaranteed to fail local handler validation.
+			if request.Models[i].Kind == "image" && !tenantImageEndpointSupportsModel(request.Models[i].UpstreamModel) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Model này không hỗ trợ endpoint tạo ảnh hiện tại; hãy chọn model ảnh đã xác minh."})
+				return
+			}
+			request.Models[i].Provider = provider
+		}
+		created, err := s.tenantAPI.Store.CreateAccount(request)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusCreated, created)
+	})
+	group.GET("/accounts/:user/overview", func(c *gin.Context) {
+		userID := c.Param("user")
+		exists, err := s.tenantAPI.Store.CustomerExists(userID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Không đọc được tài khoản"})
+			return
+		}
+		if !exists {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Không tìm thấy tài khoản"})
+			return
+		}
+		stats, err := s.tenantAPI.Store.TaskOverview(userID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Không đọc được thống kê tài khoản"})
+			return
+		}
+		c.JSON(http.StatusOK, stats)
+	})
+	group.GET("/task-summary", func(c *gin.Context) {
+		stats, err := s.tenantAPI.Store.TaskOverview("")
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Không đọc được thống kê tác vụ"})
+			return
+		}
+		c.JSON(http.StatusOK, stats)
+	})
+	group.GET("/tasks", func(c *gin.Context) {
+		var filter struct {
+			UserID string `form:"user_id"`
+			KeyID  string `form:"key_id"`
+			Kind   string `form:"kind"`
+			Status string `form:"status"`
+			Query  string `form:"query"`
+			Limit  int    `form:"limit"`
+			Offset int    `form:"offset"`
+		}
+		if err := c.ShouldBindQuery(&filter); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Bộ lọc không hợp lệ"})
+			return
+		}
+		if filter.Limit == 0 {
+			filter.Limit = 25
+		}
+		items, total, err := s.tenantAPI.Store.QueryTasks(tenantcli.TaskFilter{
+			UserID: filter.UserID, KeyID: filter.KeyID, Kind: filter.Kind,
+			Status: filter.Status, Query: filter.Query, Limit: filter.Limit, Offset: filter.Offset,
+		})
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		rows := make([]gin.H, 0, len(items))
+		for _, job := range items {
+			rows = append(rows, gin.H{
+				"id": job.ID, "user_id": job.UserID, "key_id": job.KeyID,
+				"model": job.ModelID, "type": job.Kind, "action": job.Action,
+				"provider": job.Snapshot.Provider, "status": job.Status,
+				"created_at": job.CreatedAt, "updated_at": job.UpdatedAt,
+				"reserved_credits": job.Reserved, "charged_credits": job.Charged,
+				"upstream_task_id": job.UpstreamJobID, "error": job.Error,
+			})
+		}
+		c.JSON(http.StatusOK, gin.H{"data": rows, "total": total, "offset": filter.Offset, "limit": filter.Limit})
+	})
+	// Read the CLI's existing live model catalog, without forwarding a paid request.
+	// Catalog entries are discovery-only: admins must explicitly configure
+	// tenant kind, pool, price and enable status before granting access.
+	group.GET("/catalog", func(c *gin.Context) {
+		if s.handlers == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Danh mục CLI chưa sẵn sàng"})
+			return
+		}
+		all := openai.NewOpenAIAPIHandler(s.handlers).Models()
+		items := make([]gin.H, 0, len(all))
+		seen := map[string]bool{}
+		for _, item := range all {
+			id, _ := item["id"].(string)
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			provider, _ := item["owned_by"].(string)
+			items = append(items, gin.H{"id": id, "provider": provider})
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, gin.H{"data": items, "note": "Chỉ danh mục có sẵn, chưa xác nhận khả năng tạo ảnh/video của từng model"})
+	})
+}
+
+// tenantManagementLink is shown alongside the existing management panel.
+func tenantManagementLink() string {
+	return strings.TrimSpace("/management/tenants/")
+}

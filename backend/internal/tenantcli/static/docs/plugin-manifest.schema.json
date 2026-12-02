@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/router-for-me/CLIProxyAPI/docs/tenant/plugin-manifest.schema.json",
+  "title": "CLIProxyAPI Native Tenant Plugin Manifest v0.1",
+  "description": "Manifest metadata only. Execution is not enabled by registration.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifest_version",
+    "id",
+    "version",
+    "engine",
+    "provider",
+    "models"
+  ],
+  "properties": {
+    "manifest_version": {
+      "const": "0.1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,63}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(?:[-+][A-Za-z0-9.-]+)?$"
+    },
+    "engine": {
+      "enum": [
+        "cliproxyapi",
+        "custom-http",
+        "local"
+      ]
+    },
+    "provider": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,63}$"
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 1500
+    },
+    "models": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "upstream_model",
+          "pool_id",
+          "actions",
+          "accepted_mime_types",
+          "roles",
+          "max_references",
+          "max_concurrent",
+          "async_jobs",
+          "polling",
+          "supports_cancel",
+          "supports_idempotency"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,63}$"
+          },
+          "kind": {
+            "enum": [
+              "text",
+              "image",
+              "video"
+            ]
+          },
+          "upstream_model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "pool_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,63}$"
+          },
+          "actions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 2,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "generate",
+                "edit"
+              ]
+            }
+          },
+          "accepted_mime_types": {
+            "type": "array",
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "image/png",
+                "image/jpeg",
+                "image/webp",
+                "video/mp4",
+                "video/webm",
+                "audio/wav",
+                "audio/mpeg",
+                "application/pdf",
+                "text/plain"
+              ]
+            }
+          },
+          "roles": {
+            "type": "array",
+            "maxItems": 6,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "reference",
+                "first_frame",
+                "last_frame",
+                "source_audio",
+                "source_video",
+                "document"
+              ]
+            }
+          },
+          "max_references": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8
+          },
+          "max_concurrent": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 128
+          },
+          "async_jobs": {
+            "type": "boolean"
+          },
+          "polling": {
+            "type": "boolean"
+          },
+          "supports_cancel": {
+            "type": "boolean"
+          },
+          "supports_idempotency": {
+            "type": "boolean"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "text",
+                    "video"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "actions": {
+                  "items": {
+                    "const": "generate"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "async_jobs": {
+                  "const": false
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "polling": {
+                  "const": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "max_references": {
+                  "const": 0
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "accepted_mime_types": {
+                  "maxItems": 0
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,103 @@
+/* Extension-only layout: reuses the repository's shared src/styles/global.scss theme tokens. */
+.tg-app{display:flex;min-height:100vh;background:var(--bg-secondary);color:var(--text-primary)}
+.tg-side{width:252px;flex-shrink:0;background:var(--bg-primary);border-right:1px solid var(--border-color);padding:30px 16px;display:flex;flex-direction:column;gap:10px}
+.tg-brand{font-size:14px;letter-spacing:.12em;font-weight:800;display:flex;flex-direction:column;gap:5px}
+.tg-brand small{font-size:11px;color:var(--text-secondary);letter-spacing:.08em}
+.tg-side-label,.tg-eyebrow{font-size:11px;color:var(--text-tertiary);font-weight:700;letter-spacing:.12em;margin:30px 0 10px}
+.tg-nav{border:0;background:transparent;padding:14px;text-align:left;border-radius:10px;color:var(--text-secondary);display:flex;gap:13px;align-items:center;font-size:14px;cursor:pointer}
+.tg-nav:hover,.tg-nav.tg-active{color:var(--text-primary);background:var(--bg-tertiary)}
+.tg-nav.tg-active{font-weight:700}
+.tg-nav span{font-size:19px;min-width:20px}
+.tg-side-footer{margin-top:auto;color:var(--text-secondary);font-size:10px;display:grid;gap:12px;padding-top:20px;border-top:1px solid var(--border-color)}
+.tg-dot{background:var(--success-color);width:8px;height:8px;border-radius:50%;display:inline-block}
+.tg-main{flex:1;min-width:0;max-width:1470px;margin:0 auto;padding:32px 36px 60px}
+.tg-top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:24px}
+.tg-top-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tg-top h1{margin:6px 0 0;font-size:30px;letter-spacing:-.035em}
+.tg-top .tg-eyebrow{margin:0}
+.tg-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:22px}
+.tg-metrics .card{padding:18px}
+.tg-metrics span{display:block;font-size:12px;color:var(--text-secondary)}
+.tg-metrics strong{display:block;font-size:31px;letter-spacing:-.04em;margin-top:8px}
+.tg-two{display:grid;grid-template-columns:minmax(330px,1fr) minmax(330px,1fr);gap:20px;align-items:start}
+.tg-two>.card,.tg-main>.card{min-width:0}
+.tg-span{grid-column:1/-1}
+.tg-main h2{font-size:18px;margin:0 0 10px}
+.tg-main h3{font-size:15px;margin:0 0 10px}
+.tg-main p{font-size:13px;line-height:1.55;color:var(--text-secondary);margin:0 0 18px}
+.tg-main form,.tg-login form{display:grid;gap:9px}
+.tg-main label,.tg-login label{font-size:12px;color:var(--text-secondary);font-weight:650;margin-top:8px}
+.tg-main form>.btn,.tg-login form>.btn{justify-self:start;margin-top:14px}
+.tg-main .input{font-size:13px;min-width:0}
+.tg-grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.tg-grid2>div{min-width:0}
+.tg-grid2 label{display:block;margin-bottom:7px}
+.tg-scroll{overflow:auto;max-width:100%}
+.tg-main table{width:100%;border-collapse:collapse;font-size:13px}
+.tg-main th{text-align:left;color:var(--text-secondary);font-weight:600;padding:12px 8px;border-bottom:1px solid var(--border-color);white-space:nowrap}
+.tg-main td{padding:13px 8px;border-bottom:1px solid var(--border-color);vertical-align:middle}
+.tg-main td small{display:block;color:var(--text-tertiary);font-size:11px;margin-top:4px;overflow-wrap:anywhere}
+.tg-main td .btn{padding:6px 11px;font-size:12px}
+.tg-main td .tg-inline-quota{max-width:105px;display:inline-block;margin-right:7px;padding:7px}
+.tg-key{background:var(--bg-tertiary);padding:16px;border-radius:8px;margin-top:20px;display:flex;flex-wrap:wrap;gap:9px;align-items:center}
+.tg-key label{width:100%;margin:0}
+.tg-key code{flex:1;overflow-wrap:anywhere;font-size:12px;min-width:180px}
+.tg-categories{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:15px}
+.tg-cat{display:flex;align-items:center;gap:10px;padding:12px 8px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-secondary);font-size:12px;cursor:pointer;color:var(--text-secondary)}
+.tg-cat b{background:var(--bg-tertiary);border-radius:7px;width:24px;height:24px;display:grid;place-items:center;color:var(--text-primary)}
+.tg-cat.tg-cat-active{border-color:var(--primary-color);color:var(--text-primary);font-weight:700}
+.tg-route{display:flex;gap:13px;padding:16px 3px;border-bottom:1px solid var(--border-color);align-items:center}
+.tg-route>div{min-width:0;flex:1}
+.tg-route strong,.tg-grant-row strong{display:block;font-size:13px}
+.tg-route small,.tg-grant-row small{font-size:11px;color:var(--text-secondary);display:block;margin-top:4px;overflow-wrap:anywhere}
+.tg-type{background:var(--bg-tertiary);border-radius:6px;padding:7px;font-size:10px;min-width:44px;text-align:center;font-weight:750}
+.tg-on,.tg-off{font-size:11px;border-radius:6px;padding:5px 8px}
+.tg-on{background:var(--success-badge-bg);color:var(--success-badge-text)}
+.tg-off{background:var(--bg-tertiary);color:var(--text-secondary)}
+.tg-short{max-width:400px}
+.tg-grant-group{padding:22px 0;border-bottom:1px solid var(--border-color)}
+.tg-grant-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0}
+.tg-price-edit{display:flex;align-items:center;gap:8px}
+.tg-price-edit .input{width:110px;max-width:30vw}
+.tg-price-edit .btn{white-space:nowrap}
+.tg-usage{display:flex;justify-content:space-between;gap:16px;padding:16px 0;border-bottom:1px solid var(--border-color);font-size:13px}
+.tg-usage span{color:var(--text-secondary)}
+.tg-alert{border:1px solid var(--border-color);padding:13px 16px;border-radius:9px;margin-bottom:18px;font-size:13px}
+.tg-error{color:var(--error-color);background:var(--bg-error-light);border-color:var(--warning-border)}
+.tg-success{color:var(--success-color)}
+.tg-hint{font-size:12px!important;margin-top:20px!important}
+.tg-login{display:grid;place-items:center;min-height:100vh;padding:20px}
+.tg-login-card{width:min(100%,480px);padding:34px}
+.tg-login-card h1{font-size:28px;line-height:1.2;margin:20px 0 12px}
+.tg-login-card p{font-size:13px;line-height:1.6;color:var(--text-secondary)}
+.tg-login-card .btn{margin-top:14px}
+.tg-doc-links{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;margin-bottom:15px}
+.tg-doc-links a{color:var(--primary-color);text-decoration:underline}
+.tg-manifest{width:100%;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;line-height:1.55;resize:vertical}
+.tg-plugin{border-bottom:1px solid var(--border-color);padding:17px 0;display:grid;gap:9px}
+.tg-plugin-head{display:flex;gap:10px;justify-content:space-between;align-items:center}
+.tg-plugin small{font-size:12px;color:var(--text-secondary)}
+.tg-plugin-models,.tg-plugin-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tg-plugin-models .tg-type{width:auto;min-width:0}
+@media(max-width:1000px){.tg-side{width:200px}.tg-main{padding:22px}.tg-metrics{grid-template-columns:repeat(2,1fr)}.tg-two{grid-template-columns:1fr}}
+@media(max-width:650px){.tg-app{display:block}.tg-side{width:100%;padding:16px;border-right:0;border-bottom:1px solid var(--border-color)}.tg-side-label,.tg-side-footer{display:none}.tg-nav{display:inline-flex;padding:9px}.tg-main{padding:16px}.tg-top h1{font-size:24px}.tg-metrics{gap:9px}.tg-metrics .card{padding:12px}}
+/* Native CLI multi-tenant management refinements — shared theme tokens. */
+.tg-app{background:var(--bg-secondary)}
+.tg-side{width:246px;padding:25px 14px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.tg-brand{padding:8px 12px 18px;border-bottom:1px solid var(--border-color);letter-spacing:.015em;font-size:16px}
+.tg-brand small{letter-spacing:.03em;font-weight:550}
+.tg-side-label{margin:18px 12px 6px}
+.tg-nav{min-height:43px;border-radius:9px;padding:10px 12px;gap:12px}
+.tg-nav.tg-active{border-left:3px solid var(--primary-color);padding-left:9px}
+.tg-main{max-width:1600px;padding:30px clamp(16px,3vw,44px) 70px}
+.tg-main>.tg-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}
+.tg-top{align-items:flex-start}.tg-top h1{font-size:clamp(23px,2.2vw,32px)}
+.tg-toolbar{display:flex;align-items:center;gap:10px;margin:0 0 20px;flex-wrap:wrap}.tg-toolbar>label{font-weight:600;color:var(--text-secondary);font-size:12px}.tg-toolbar .input{width:min(480px,100%)}.tg-toolbar-count{margin-left:auto;color:var(--text-tertiary);font-size:12px}
+.tg-main .card{border-radius:15px;box-shadow:0 2px 12px rgba(0,0,0,.025);padding:22px}.tg-overview-intro{display:flex;justify-content:space-between;align-items:center;gap:20px}.tg-overview-intro .btn{white-space:nowrap}
+.tg-overview-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.tg-overview-grid>div{padding:16px;border:1px solid var(--border-color);border-radius:11px;background:var(--bg-secondary);display:grid;gap:8px}.tg-overview-grid small{font-size:12px;color:var(--text-secondary)}.tg-overview-grid strong{font-size:26px}.tg-overview-actions{display:flex;gap:8px;flex-wrap:wrap}
+.tg-section-title{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}.tg-section-title h2,.tg-section-title p{margin-bottom:0}.tg-section-title>.input{width:200px}
+.tg-main table{min-width:640px}.tg-main tr:hover td{background:var(--bg-secondary)}.tg-main td{max-width:340px;overflow-wrap:anywhere}.tg-main td code{font-size:12px}.tg-main input:focus-visible,.tg-main select:focus-visible,.tg-main textarea:focus-visible,.tg-nav:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
+.tg-endpoint{display:block;overflow-wrap:anywhere;background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:9px;padding:12px;margin:9px 0;font-size:12px}.tg-code{overflow-x:auto;background:var(--bg-tertiary);padding:16px;border-radius:9px;font-size:12px}
+@media(max-width:1000px){.tg-side{width:210px}.tg-main>.tg-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.tg-overview-intro{align-items:flex-start;flex-direction:column}}
+@media(max-width:650px){.tg-side{position:static;width:100%;height:auto;display:flex;flex-direction:row;flex-wrap:wrap;gap:4px;padding:12px}.tg-brand{width:100%;padding:5px 8px}.tg-nav{font-size:12px;min-height:38px}.tg-main{padding:16px}.tg-toolbar-count{width:100%;margin:0}.tg-overview-grid{gap:8px}.tg-main .card{padding:16px}}
+.tg-capability-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border:1px solid var(--border-color);border-radius:12px;padding:12px 15px;margin:-6px 0 18px;background:var(--bg-primary);font-size:12px}.tg-capability-bar>strong{margin-right:6px}.tg-capability-bar span{font-size:11px}

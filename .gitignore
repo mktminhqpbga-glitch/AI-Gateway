@@ -34,3 +34,18 @@ settings.local.json
 *.njsproj
 *.sln
 *.sw?
+
+# CLIProxyAPI runtime data and generated binaries (never publish credentials)
+backend/auths/
+backend/node_modules/
+backend/.env*
+backend/config.yaml
+backend/runtimeData/
+backend/tenants.db
+backend/**/tenants.db
+backend/**/*.sqlite*
+backend/**/*.pem
+backend/**/*.p12
+backend/**/*.key
+backend/cli-proxy-api
+backend/build/

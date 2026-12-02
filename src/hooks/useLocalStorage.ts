@@ -2,7 +2,7 @@
  * LocalStorage Hook
  */
 
-import { useCallback, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 export function useLocalStorage<T>(
   key: string,
@@ -18,22 +18,16 @@ export function useLocalStorage<T>(
     }
   });
 
-  const setValue = useCallback(
-    (value: T | ((val: T) => T)) => {
-      setStoredValue((currentValue) => {
-        const valueToStore = value instanceof Function ? value(currentValue) : value;
+  useEffect(() => {
+    try {
+      const serialized = JSON.stringify(storedValue);
+      if (window.localStorage.getItem(key) !== serialized) {
+        window.localStorage.setItem(key, serialized);
+      }
+    } catch (error) {
+      console.error(`Error setting localStorage key "${key}":`, error);
+    }
+  }, [key, storedValue]);
 
-        try {
-          window.localStorage.setItem(key, JSON.stringify(valueToStore));
-        } catch (error) {
-          console.error(`Error setting localStorage key "${key}":`, error);
-        }
-
-        return valueToStore;
-      });
-    },
-    [key]
-  );
-
-  return [storedValue, setValue];
+  return [storedValue, setStoredValue];
 }

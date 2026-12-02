@@ -1,3 +1,19 @@
+# AI-Gateway — CPAMC + CLIProxyAPI (bản hợp nhất)
+
+Repository này lưu **mã nguồn** của hệ thống quản trị CPAMC và backend CLIProxyAPI dùng chung trên máy Mac.
+
+- **CPAMC:** mã React/TypeScript tại `src/`, chạy giao diện quản trị, quản lý provider, plugin, model và khách hàng API.
+- **CLIProxyAPI:** mã Go tại [`backend/`](backend/), phục vụ API `/v1`, quản trị, xác thực, định tuyến và tenant API.
+- **Triển khai hiện tại:** backend phục vụ giao diện CPAMC từ `http://127.0.0.1:8317/management.html`; **không cần chạy** Vite Preview cổng 6969.
+- **Build UI:** `bun install && bun run build`; sau đó chép `dist/index.html` vào thư mục `static/management.html` của CLIProxyAPI runtime.
+- **Build backend:** `cd backend && go build -o cli-proxy-api ./cmd/server` (cấu hình và dữ liệu chạy phải quản lý riêng, **không commit**).
+
+**OAuth Antigravity:** bản nguồn GitHub không chứa client credential viết cứng. Nếu cần tính năng này, cấu hình `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID` và `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET` trong **môi trường chạy riêng**, không đưa giá trị vào Git.
+
+**Bảo mật:** không đưa API Key, cookie, OAuth credentials, cấu hình `config.yaml` thực, tenant database hoặc dữ liệu runtime lên GitHub. Đây là mã nguồn, **không phải bản sao dữ liệu máy Mac**.
+
+---
+
 <div align="center">
 
 <img src="./logo.jpg" alt="CLI Proxy API" width="144">
