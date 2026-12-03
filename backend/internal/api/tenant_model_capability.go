@@ -25,3 +25,16 @@ func tenantImageEndpointSupportsModel(model string) bool {
 		return false
 	}
 }
+
+// tenantVideoEndpointSupportsModel mirrors the routes handled by the tenant video worker.
+func tenantVideoEndpointSupportsModel(provider, model string) bool {
+	if !strings.EqualFold(provider, "xai") {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(model)) {
+	case "grok-imagine-video", "grok-imagine-video-1.5", "grok-imagine-video-1.5-lite", "grok-imagine-video-1.5-preview", "sora-2":
+		return true
+	default:
+		return false
+	}
+}

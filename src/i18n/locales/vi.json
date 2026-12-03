@@ -77,7 +77,7 @@
     "choose_model": "Chọn mô hình",
     "credit_per_request": "Credit / yêu cầu",
     "cancel": "Hủy",
-    "video_notice": "Tạo video đang chờ adapter và hiện trả HTTP 501.",
+    "video_notice": "Chọn model video đã có adapter cho khóa khách hàng, chẳng hạn Grok Imagine Video.",
     "image_notice": "Chưa có model ảnh được hỗ trợ. Bạn có thể chọn model văn bản.",
     "image_invalid": "Hãy chọn model ảnh được hỗ trợ hoặc để mục ảnh là Chưa cấp.",
     "model_required": "Hãy chọn ít nhất một model.",

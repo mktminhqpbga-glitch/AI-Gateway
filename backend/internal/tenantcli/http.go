@@ -133,6 +133,12 @@ func (a *API) StandardAPIKeyGuard() gin.HandlerFunc {
 			return
 		}
 		userID, keyID = identity.User.ID, identity.Key.ID
+		if c.Request.Method == http.MethodPost && c.FullPath() == "/v1/chat/completions" {
+			c.Abort()
+			c.Set("tenant-identity", identity)
+			a.standardChatCompletion(c, identity)
+			return
+		}
 		modelList := c.FullPath() == "/v1/models"
 		modelDetail := c.FullPath() == "/v1/models/*model"
 		if c.Request.Method != http.MethodGet || (!modelList && !modelDetail) {
@@ -823,9 +829,13 @@ func (a *API) ClientRoutes(g *gin.RouterGroup) {
 				}
 			}
 			mediaReady := a.MediaEnabled != nil && a.MediaEnabled(m, "generate")
+			generationAvailable := m.Kind == "text" || m.Kind == "image" || mediaReady
+			if c.Query("available") == "true" && !generationAvailable {
+				continue
+			}
 			editReady := a.MediaEnabled != nil && a.MediaEnabled(m, "edit")
 			data = append(data, gin.H{"id": m.ID, "object": "model", "type": m.Kind, "provider": m.Provider, "price_credits": m.PriceCredits, "pricing_unit": m.PricingUnit, "default": isDefault,
-				"tenant_generation_available": m.Kind == "text" || m.Kind == "image" || mediaReady, "reference_upload_available": editReady || mediaReady && m.Kind == "video"})
+				"tenant_generation_available": generationAvailable, "reference_upload_available": editReady || mediaReady && m.Kind == "video"})
 		}
 		c.JSON(200, gin.H{"object": "list", "data": data})
 	})
@@ -906,7 +916,7 @@ func (a *API) submit(c *gin.Context, modelID, kind, action string) {
 				continue
 			}
 			if a.MediaEnabled == nil || !a.MediaEnabled(m, action) {
-				c.AbortWithStatusJSON(http.StatusNotImplemented, gin.H{"error": gin.H{"code": "upstream_adapter_not_verified", "message": "Model chưa có adapter media HTTP đã xác minh."}})
+				c.AbortWithStatusJSON(http.StatusNotImplemented, gin.H{"error": gin.H{"code": "upstream_adapter_not_verified", "message": "Model này chưa có adapter cho tác vụ đã chọn. Với video, hãy dùng model Grok Imagine Video đã được cấp quyền. Yêu cầu chưa được gửi tới nhà cung cấp."}})
 				return
 			}
 			break

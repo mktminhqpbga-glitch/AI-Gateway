@@ -125,17 +125,8 @@ func (s *Server) setupTenantClientRoutes() {
 	}
 	a := tenantcli.NewAPI(store, executor)
 	a.MediaEnabled = func(m tenantcli.Model, action string) bool {
-		model := strings.ToLower(strings.TrimSpace(m.UpstreamModel))
 		if m.Kind == "video" {
-			if !strings.EqualFold(m.Provider, "xai") || action != "generate" {
-				return false
-			}
-			switch model {
-			case "grok-imagine-video", "grok-imagine-video-1.5", "grok-imagine-video-1.5-lite", "grok-imagine-video-1.5-preview", "sora-2":
-				return true
-			default:
-				return false
-			}
+			return action == "generate" && tenantVideoEndpointSupportsModel(m.Provider, m.UpstreamModel)
 		}
 		return m.Kind == "image" && action == "edit" && tenantImageEndpointSupportsModel(m.UpstreamModel)
 	}
@@ -217,6 +208,10 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			// that are guaranteed to fail local handler validation.
 			if request.Models[i].Kind == "image" && !tenantImageEndpointSupportsModel(request.Models[i].UpstreamModel) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "Model này không hỗ trợ endpoint tạo ảnh hiện tại; hãy chọn model ảnh đã xác minh."})
+				return
+			}
+			if request.Models[i].Kind == "video" && !tenantVideoEndpointSupportsModel(provider, request.Models[i].UpstreamModel) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Model này chưa hỗ trợ tạo video bằng khóa khách hàng. Hãy chọn model Grok Imagine Video đã tích hợp."})
 				return
 			}
 			request.Models[i].Provider = provider
@@ -312,7 +307,7 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			}
 			seen[id] = true
 			provider, _ := item["owned_by"].(string)
-			items = append(items, gin.H{"id": id, "provider": provider, "image_generation": tenantImageEndpointSupportsModel(id), "video_generation": openai.SupportsVideoGeneration(id)})
+			items = append(items, gin.H{"id": id, "provider": provider, "image_generation": tenantImageEndpointSupportsModel(id), "video_generation": openai.SupportsVideoGeneration(id), "tenant_video_generation": tenantVideoEndpointSupportsModel(provider, id)})
 		}
 		c.Header("Cache-Control", "no-store")
 		c.JSON(http.StatusOK, gin.H{"data": items, "note": "Chỉ danh mục có sẵn, chưa xác nhận khả năng tạo ảnh/video của từng model"})
