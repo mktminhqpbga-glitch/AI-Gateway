@@ -6,11 +6,24 @@ import { apiClient } from '@/services/api';
 import styles from './OAuthFlowDialog.module.scss';
 
 const endpoint = '/oauth/muse-video';
-const setupGuide = 'https://github.com/mktminhqpbga-glitch/AI-Gateway/blob/work/plugins/muse-video/README.md';
+const setupGuide =
+  'https://github.com/mktminhqpbga-glitch/AI-Gateway/blob/work/plugins/muse-video/README.md';
 
 type LoginState =
-  | 'idle' | 'queued' | 'opening' | 'open' | 'closed' | 'failed'
-  | 'unconfigured' | 'unavailable' | 'local_only';
+  | 'idle'
+  | 'queued'
+  | 'opening'
+  | 'open'
+  | 'closed'
+  | 'failed'
+  | 'verifying'
+  | 'ready'
+  | 'needs_login'
+  | 'proxy_failed'
+  | 'session_unverified'
+  | 'unconfigured'
+  | 'unavailable'
+  | 'local_only';
 type LoginStatus = { state: LoginState };
 
 export function MuseVideoLoginDialog({ onClose }: { onClose: () => void }) {
@@ -47,9 +60,19 @@ export function MuseVideoLoginDialog({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
-  const ready = status === 'idle' || status === 'closed' || status === 'failed';
+  const canStart =
+    status !== undefined &&
+    [
+      'idle',
+      'closed',
+      'failed',
+      'ready',
+      'needs_login',
+      'proxy_failed',
+      'session_unverified',
+    ].includes(status);
   const start = async () => {
-    if (starting || !ready) return;
+    if (starting || !canStart) return;
     revision.current++;
     setStarting(true);
     setRequestFailed(false);
@@ -74,7 +97,7 @@ export function MuseVideoLoginDialog({ onClose }: { onClose: () => void }) {
           {t(`muse_video_login.${status ?? 'checking'}`)}
         </p>
         {requestFailed && <p role="alert">{t('muse_video_login.request_failed')}</p>}
-        <Button type="button" disabled={!ready} loading={starting} onClick={() => void start()}>
+        <Button type="button" disabled={!canStart} loading={starting} onClick={() => void start()}>
           {t('muse_video_login.open_browser')}
         </Button>
         {(status === 'unavailable' || status === 'unconfigured') && (

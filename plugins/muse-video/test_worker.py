@@ -2,17 +2,20 @@ import base64
 import json
 import os
 from pathlib import Path
+import socketserver
 import tempfile
 import sqlite3
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 from playwright.sync_api import sync_playwright
 
-from browser import SITE, create_video, launch
-from worker import BrowserLogin, Jobs, ThreadingHTTPServer, worker_http_handler
+from browser import SESSION_URL, SITE, MuseSessionError, create_video, launch, verify_session
+from browser_proxy import HTTPProxyRelay
+from worker import BrowserLogin, Jobs, ThreadingHTTPServer, load_browser_proxy, worker_http_handler
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6ioAAAAASUVORK5CYII=")
 REFERENCE = "data:image/png;base64," + base64.b64encode(PNG).decode()
@@ -107,12 +110,19 @@ class WorkerTests(unittest.TestCase):
                     self.assertEqual(login.status(), "open")
                     self.assertFalse(login.queue())
 
-                self.assertTrue(login.run_pending(open_window))
-                self.assertFalse(login.run_pending(open_window))
+                def verify_window():
+                    self.assertEqual(login.status(), "verifying")
+                    self.assertFalse(login.queue())
+
+                self.assertTrue(login.run_pending(open_window, verify_window))
+                self.assertFalse(login.run_pending(open_window, verify_window))
                 with urlopen(Request(url, headers=headers), timeout=2) as res:
-                    self.assertEqual(json.load(res)["state"], "closed")
+                    self.assertEqual(json.load(res)["state"], "ready")
                 self.assertTrue(login.queue())
-                self.assertTrue(login.run_pending(lambda _: self.raise_login_error()))
+                self.assertTrue(login.run_pending(open_window, self.raise_expired_session))
+                self.assertEqual(login.status(), "needs_login")
+                self.assertTrue(login.queue())
+                self.assertTrue(login.run_pending(lambda _: self.raise_login_error(), verify_window))
                 self.assertEqual(login.status(), "failed")
             finally:
                 server.shutdown()
@@ -122,6 +132,66 @@ class WorkerTests(unittest.TestCase):
     @staticmethod
     def raise_login_error():
         raise RuntimeError("Chromium unavailable")
+
+    @staticmethod
+    def raise_expired_session():
+        raise MuseSessionError("needs_login")
+
+    def test_worker_reads_the_saved_gateway_proxy_and_supports_explicit_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            path.write_text("requests:\n  proxy-url: http://user:p%40ss@proxy.example:8080\n")
+            with patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(load_browser_proxy(path), {
+                    "server": "http://proxy.example:8080", "username": "user", "password": "p@ss",
+                })
+                with patch.dict(os.environ, {"MUSE_VIDEO_BROWSER_PROXY": "http://override.example:8180"}):
+                    self.assertEqual(load_browser_proxy(path), {"server": "http://override.example:8180"})
+                path.write_text("requests:\n  proxy-url: socks5h://user:password@proxy.example:1080\n")
+                self.assertEqual(load_browser_proxy(path), {
+                    "server": "socks5://proxy.example:1080", "username": "user", "password": "password",
+                })
+                path.write_text("requests:\n  proxy-url: invalid://proxy.example:8080\n")
+                with self.assertRaisesRegex(ValueError, "Invalid Muse browser proxy URL"):
+                    load_browser_proxy(path)
+
+    def test_mac2api_relay_authenticates_to_the_configured_socks_proxy(self):
+        destinations = []
+
+        class SocksServer(socketserver.StreamRequestHandler):
+            def handle(self):
+                self.request.settimeout(3)
+                if self.rfile.read(3) != b"\x05\x01\x02":
+                    return
+                self.wfile.write(b"\x05\x02")
+                if self.rfile.read(14) != b"\x01\x04user\x07fixture":
+                    self.wfile.write(b"\x01\x01")
+                    return
+                self.wfile.write(b"\x01\x00")
+                if self.rfile.read(4) != b"\x05\x01\x00\x03":
+                    return
+                host = self.rfile.read(self.rfile.read(1)[0])
+                port = int.from_bytes(self.rfile.read(2), "big")
+                destinations.append((host, port))
+                self.wfile.write(b"\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00")
+                while self.rfile.readline(4096) not in (b"\r\n", b"\n", b""):
+                    pass
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK")
+
+        with socketserver.TCPServer(("127.0.0.1", 0), SocksServer) as server:
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            relay = HTTPProxyRelay({"server": f"socks5://127.0.0.1:{server.server_address[1]}",
+                                    "username": "user", "password": "fixture"})
+            try:
+                opener = build_opener(ProxyHandler({"http": relay.url}))
+                with opener.open("http://muse.invalid/video", timeout=4) as response:
+                    self.assertEqual(response.read(), b"OK")
+                self.assertEqual(destinations, [(b"muse.invalid", 80)])
+            finally:
+                relay.close()
+                server.shutdown()
+                thread.join()
 
     def test_worker_keeps_jobs_created_before_reference_support(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -137,7 +207,7 @@ class WorkerTests(unittest.TestCase):
             chromium = playwright.chromium
             executable = os.getenv("MUSE_TEST_CHROMIUM")
             seen = []
-            for headless in (True, True):
+            for headless in (not bool(os.getenv("DISPLAY")), True):
                 context = launch(chromium, Path(directory), executable, None, headless)
                 try:
                     page = context.pages[0]
@@ -149,9 +219,26 @@ class WorkerTests(unittest.TestCase):
                         })
                     page.route(SITE, server)
                     page.goto(SITE)
+                    page.route(SESSION_URL, lambda route: route.fulfill(json={"status": "assigned"}))
+                    verify_session(page)
                 finally:
                     context.close()
             self.assertEqual(seen, ["", "fixture_session=example"])
+
+    def test_chromium_reports_expired_sessions_and_inconclusive_workspace_status(self):
+        with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
+            context = launch(playwright.chromium, Path(directory), os.getenv("MUSE_TEST_CHROMIUM"), None, True)
+            try:
+                page = context.pages[0]
+                for status, body, expected in ((401, {}, "needs_login"), (407, {}, "proxy_failed"),
+                                               (403, {}, "session_unverified"),
+                                               (200, {"status": "pending"}, "session_unverified")):
+                    page.unroute(SESSION_URL)
+                    page.route(SESSION_URL, lambda route: route.fulfill(status=status, json=body))
+                    with self.assertRaisesRegex(MuseSessionError, expected):
+                        verify_session(page)
+            finally:
+                context.close()
 
     def test_chromium_submits_once_and_ignores_stale_video(self):
         html = """<!doctype html><main>

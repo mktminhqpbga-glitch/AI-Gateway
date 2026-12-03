@@ -3,7 +3,7 @@
 import argparse
 import base64
 import binascii
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hmac
 import json
@@ -13,12 +13,59 @@ import re
 import shutil
 import sqlite3
 import threading
+from urllib.parse import unquote, urlsplit
 
-from browser import IMAGE_EXTENSIONS, run_video, sign_in
+import yaml
+
+from browser import IMAGE_EXTENSIONS, MuseSessionError, check_profile, run_video, sign_in
+from browser_proxy import HTTPProxyRelay
 
 JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 MAX_REFERENCE_BYTES = 20_000_000
 MAX_REQUEST = 27_000_000
+
+
+def load_browser_proxy(gateway_config):
+    raw = os.environ.get("MUSE_VIDEO_BROWSER_PROXY")
+    username = password = None
+    if raw is not None:
+        username = os.getenv("MUSE_VIDEO_PROXY_USER")
+        password = os.getenv("MUSE_VIDEO_PROXY_PASSWORD")
+    elif gateway_config is not None:
+        try:
+            config = yaml.safe_load(gateway_config.read_text(encoding="utf-8"))
+            raw = config.get("requests", {}).get("proxy-url", "")
+        except (OSError, AttributeError, UnicodeError, yaml.YAMLError):
+            raise ValueError("Cannot read requests.proxy-url from the AI-Gateway config") from None
+
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError("Muse browser proxy must be a URL")
+    raw = raw.strip()
+    if raw.lower() in ("", "direct", "none"):
+        return None
+
+    # Separate credentials from the proxy origin, as mac2API does.
+    try:
+        proxy = urlsplit(raw if "://" in raw else "http://" + raw)
+        scheme = "socks5" if proxy.scheme == "socks5h" else proxy.scheme
+        port = proxy.port
+        if (scheme not in ("http", "https", "socks5") or not proxy.hostname
+                or port == 0 or proxy.path not in ("", "/") or proxy.query or proxy.fragment
+                or any(c.isspace() for c in raw)):
+            raise ValueError
+        host = proxy.netloc.rsplit("@", 1)[-1]
+        username = username or unquote(proxy.username or "", errors="strict")
+        password = password or unquote(proxy.password or "", errors="strict")
+    except (ValueError, UnicodeError):
+        raise ValueError("Invalid Muse browser proxy URL") from None
+    result = {"server": f"{scheme}://{host}"}
+    if username:
+        result["username"] = username
+    if password:
+        result["password"] = password
+    return result
 
 
 def decode_references(references):
@@ -112,6 +159,8 @@ class Jobs:
 
         try:
             run(prompt, decode_references(json.loads(refs)), self.video_path(job_id), before_submit)
+        except MuseSessionError as error:
+            self.update(job_id, "unknown" if submitted else error.state)
         except Exception:
             self.update(job_id, "unknown" if submitted else "failed")
         else:
@@ -134,7 +183,7 @@ class BrowserLogin:
 
     def queue(self):
         with self.lock:
-            if self.state in ("queued", "opening", "open"):
+            if self.state in ("queued", "opening", "open", "verifying"):
                 return False
             self.state = "queued"
         self.changed.set()
@@ -144,17 +193,26 @@ class BrowserLogin:
         with self.lock:
             self.state = state
 
-    def run_pending(self, sign_in_to_profile):
+    def session_changed(self, state):
+        with self.lock:
+            if self.state != "queued":
+                self.state = state
+
+    def run_pending(self, sign_in_to_profile, verify_profile):
         with self.lock:
             if self.state != "queued":
                 return False
             self.state = "opening"
         try:
             sign_in_to_profile(lambda: self.set_state("open"))
+            self.set_state("verifying")
+            verify_profile()
+        except MuseSessionError as error:
+            self.set_state(error.state)
         except Exception:
-            self.set_state("failed")
+            self.set_state("session_unverified" if self.status() == "verifying" else "failed")
         else:
-            self.set_state("closed")
+            self.set_state("ready")
         return True
 
 
@@ -256,25 +314,37 @@ def main():
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--chromium")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--gateway-config", type=Path, help="AI-Gateway YAML containing requests.proxy-url")
     args = parser.parse_args()
 
     os.umask(0o077)
     args.state = args.state.resolve()
     args.state.mkdir(mode=0o700, parents=True, exist_ok=True)
     profile = args.state / "chromium"
-    proxy_address = os.getenv("MUSE_VIDEO_BROWSER_PROXY")
-    proxy = {"server": proxy_address} if proxy_address else None
-    if proxy:
-        for variable, field in (("MUSE_VIDEO_PROXY_USER", "username"), ("MUSE_VIDEO_PROXY_PASSWORD", "password")):
-            if value := os.getenv(variable):
-                proxy[field] = value
+    try:
+        proxy = load_browser_proxy(args.gateway_config)
+    except ValueError as error:
+        parser.error(str(error))
 
     # Hold the lock across login or the service lifetime to protect the profile and jobs.
     import fcntl
-    with (args.state / "worker.lock").open("a") as lock:
+    with (args.state / "worker.lock").open("a") as lock, ExitStack() as cleanup:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if proxy and urlsplit(proxy["server"]).scheme in ("http", "socks5"):
+            try:
+                relay = HTTPProxyRelay(proxy)
+            except (ValueError, UnicodeError, OSError):
+                parser.error("Could not start the Muse browser proxy relay")
+            cleanup.callback(relay.close)
+            proxy = {"server": relay.url}
         if args.login:
-            sign_in(profile, args.chromium, proxy)
+            try:
+                sign_in(profile, args.chromium, proxy)
+                check_profile(profile, args.chromium, proxy)
+            except MuseSessionError as error:
+                parser.exit(1, f"Muse session: {error.state}\n")
+            except Exception:
+                parser.exit(1, "Could not verify the Muse session\n")
             return
         token = os.getenv("MUSE_VIDEO_PLUGIN_TOKEN", "")
         if len(token) < 24:
@@ -287,7 +357,13 @@ def main():
         thread.start()
 
         def run(prompt, references, destination, before_submit):
-            run_video(profile, args.chromium, proxy, prompt, destination, before_submit, 8 * 60 * 1000, references)
+            try:
+                run_video(profile, args.chromium, proxy, prompt, destination, before_submit, 8 * 60 * 1000, references)
+            except MuseSessionError as error:
+                login.session_changed(error.state)
+                raise
+            else:
+                login.session_changed("ready")
 
         def sign_in_to_profile(window_opened):
             sign_in(profile, args.chromium, proxy, window_opened)
@@ -295,7 +371,7 @@ def main():
         try:
             while True:
                 jobs.changed.clear()
-                if login.run_pending(sign_in_to_profile):
+                if login.run_pending(sign_in_to_profile, lambda: check_profile(profile, args.chromium, proxy)):
                     continue
                 if row := jobs.claim():
                     jobs.execute(*row, run)

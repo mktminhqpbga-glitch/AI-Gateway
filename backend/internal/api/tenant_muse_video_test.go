@@ -167,6 +167,8 @@ func TestMuseVideoPluginConfigurationRejectsRemoteDestinations(t *testing.T) {
 func TestMuseVideoLoginManagementRoute(t *testing.T) {
 	const token = "test-muse-worker-token-long"
 	var starts atomic.Int32
+	var loginStatus atomic.Value
+	loginStatus.Store("open")
 	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token || r.URL.Path != "/login" {
 			t.Error("incorrect worker request scope")
@@ -182,7 +184,7 @@ func TestMuseVideoLoginManagementRoute(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"state":"queued"}`)
 			return
 		}
-		_, _ = fmt.Fprint(w, `{"state":"open"}`)
+		_, _ = fmt.Fprintf(w, `{"state":%q}`, loginStatus.Load())
 	}))
 	defer worker.Close()
 	t.Setenv("MANAGEMENT_PASSWORD", "muse-local-admin")
@@ -209,6 +211,10 @@ func TestMuseVideoLoginManagementRoute(t *testing.T) {
 	call(http.MethodPost, local, "", http.StatusUnauthorized, "")
 	call(http.MethodPost, "192.0.2.5:3456", "muse-local-admin", http.StatusForbidden, "")
 	call(http.MethodGet, local, "muse-local-admin", http.StatusOK, "open")
+	for _, state := range []string{"verifying", "ready", "needs_login", "proxy_failed", "session_unverified"} {
+		loginStatus.Store(state)
+		call(http.MethodGet, local, "muse-local-admin", http.StatusOK, state)
+	}
 	call(http.MethodPost, local, "muse-local-admin", http.StatusAccepted, "queued")
 	call(http.MethodPost, local, "muse-local-admin", http.StatusConflict, "queued")
 	if starts.Load() != 2 {

@@ -8,6 +8,7 @@ import time
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 SITE = "https://muse.ai/thread/new"
+SESSION_URL = "https://muse.ai/api/session"
 MAX_VIDEO = 100_000_000
 
 # Scope the composer and Send button to the current input, away from history.
@@ -112,6 +113,45 @@ DOWNLOAD = """async ({src, maxBytes, timeout}) => {
 }"""
 
 
+class MuseSessionError(RuntimeError):
+    def __init__(self, state):
+        super().__init__(state)
+        self.state = state
+
+
+def open_muse_page(page, url, timeout):
+    try:
+        response = page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+    except PlaywrightError as error:
+        if any(code in str(error) for code in ("ERR_PROXY_", "ERR_TUNNEL_", "ERR_NO_SUPPORTED_PROXIES",
+                                                "ERR_INVALID_AUTH_CREDENTIALS", "ERR_SOCKS_")):
+            raise MuseSessionError("proxy_failed") from None
+        raise
+    if response is not None and response.status == 407:
+        raise MuseSessionError("proxy_failed")
+    return response
+
+
+def verify_session(page):
+    # Match mac2API's session check. The browser sends and updates its own cookies.
+    try:
+        response = open_muse_page(page, SESSION_URL, 15_000)
+    except PlaywrightError:
+        raise MuseSessionError("session_unverified") from None
+    if response is None or response.url != SESSION_URL:
+        raise MuseSessionError("session_unverified")
+    if response.status == 401:
+        raise MuseSessionError("needs_login")
+    if response.status != 200:
+        raise MuseSessionError("session_unverified")
+    try:
+        session = response.json()
+    except (ValueError, PlaywrightError):
+        raise MuseSessionError("session_unverified") from None
+    if not isinstance(session, dict) or session.get("status") != "assigned":
+        raise MuseSessionError("session_unverified")
+
+
 def launch(chromium, profile, executable, proxy, headless):
     options = {"headless": headless}
     if executable:
@@ -126,12 +166,21 @@ def sign_in(profile, executable, proxy, window_opened=None):
         context = launch(playwright.chromium, profile, executable, proxy, False)
         try:
             page = context.pages[0] if context.pages else context.new_page()
-            page.goto(SITE, wait_until="domcontentloaded", timeout=30_000)
+            open_muse_page(page, SITE, 30_000)
             if window_opened is None:
                 input("Complete sign-in in Chromium, then press Enter here to save and close the profile. ")
             else:
                 window_opened()
                 page.wait_for_event("close", timeout=10 * 60 * 1000)
+        finally:
+            context.close()
+
+
+def check_profile(profile, executable, proxy):
+    with sync_playwright() as playwright:
+        context = launch(playwright.chromium, profile, executable, proxy, True)
+        try:
+            verify_session(context.pages[0] if context.pages else context.new_page())
         finally:
             context.close()
 
@@ -162,7 +211,7 @@ def create_video(page, prompt, destination: Path, before_submit, timeout_ms, ref
 
 
 def submit_video(page, prompt, destination, before_submit, timeout_ms, references, directory):
-    page.goto(SITE, wait_until="domcontentloaded", timeout=30_000)
+    open_muse_page(page, SITE, 30_000)
     composer = page.wait_for_function(COMPOSER, timeout=30_000).as_element()
     if composer is None:
         raise RuntimeError("Muse composer not ready")
@@ -222,6 +271,7 @@ def run_video(profile, executable, proxy, prompt, destination, before_submit, ti
         context = launch(playwright.chromium, profile, executable, proxy, True)
         try:
             page = context.pages[0] if context.pages else context.new_page()
+            verify_session(page)
             create_video(page, prompt, destination, before_submit, timeout_ms, references)
         finally:
             context.close()

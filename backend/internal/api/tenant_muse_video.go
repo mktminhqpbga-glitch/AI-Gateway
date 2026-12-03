@@ -208,6 +208,12 @@ func executeTenantMuseVideo(ctx context.Context, p *museVideoPlugin, store *tena
 			return out, 1, id, marshalErr
 		case "failed":
 			return nil, 0, id, fmt.Errorf("%w: Muse composer could not submit the video request", tenantcli.ErrTerminalUpstreamFailure)
+		case "needs_login":
+			return nil, 0, id, fmt.Errorf("%w: sign in to Muse again in the management panel", tenantcli.ErrTerminalUpstreamFailure)
+		case "proxy_failed":
+			return nil, 0, id, fmt.Errorf("%w: Muse could not connect through the configured browser proxy", tenantcli.ErrTerminalUpstreamFailure)
+		case "session_unverified":
+			return nil, 0, id, fmt.Errorf("%w: Muse could not verify the browser session or workspace", tenantcli.ErrTerminalUpstreamFailure)
 		case "queued", "preparing", "submitting":
 		default:
 			return nil, 0, id, errors.New("Muse Video result is unknown; check the browser session before retrying")
@@ -270,7 +276,7 @@ func museVideoLogin(c *gin.Context) {
 			}
 			if json.NewDecoder(io.LimitReader(response.Body, 2048)).Decode(&status) == nil {
 				switch status.State {
-				case "idle", "queued", "opening", "open", "closed", "failed":
+				case "idle", "queued", "opening", "open", "closed", "failed", "verifying", "ready", "needs_login", "proxy_failed", "session_unverified":
 					c.JSON(response.StatusCode, status)
 					return
 				}
