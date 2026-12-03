@@ -18,6 +18,8 @@ type sourceUpdateStatus struct {
 	Current string `json:"current"`
 	Latest  string `json:"latest"`
 	State   string `json:"state"`
+	Branch  string `json:"branch,omitempty"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 func sourceUpdateDirectory(c *gin.Context) string {

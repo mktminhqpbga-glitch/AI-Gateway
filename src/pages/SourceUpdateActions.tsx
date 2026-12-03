@@ -21,7 +21,7 @@ export function SourceUpdateActions({ apiBase }: { apiBase: string }) {
         if (!active) return;
         setStatus(next);
         setPending((commit) => {
-          if (next.current === commit || next.state === 'failed') return undefined;
+          if (next.current === commit || next.state === 'failed' || next.state === 'blocked') return undefined;
           return commit;
         });
         timer = setTimeout(() => void refresh(), 2500);
@@ -40,7 +40,10 @@ export function SourceUpdateActions({ apiBase }: { apiBase: string }) {
   const latest = status?.latest;
   const current = status?.current;
   const busy = !!pending || status?.state === 'building' || status?.state === 'restarting';
-  const available = isCommit(latest) && isCommit(current) && latest !== current;
+  const available = status?.state !== 'blocked' && isCommit(latest) && isCommit(current) && latest !== current;
+  const failed = error || status?.state === 'failed' || status?.state === 'blocked';
+  const reason = status?.reason;
+  const compareTarget = isCommit(latest) ? latest : encodeURIComponent(status?.branch || 'main');
 
   const update = async () => {
     if (!available || !latest || busy) return;
@@ -57,7 +60,7 @@ export function SourceUpdateActions({ apiBase }: { apiBase: string }) {
   return (
     <div>
       {isCommit(current) && (
-        <a className="btn btn-ghost btn-sm" href={`${repository}/compare/${current}...${isCommit(latest) ? latest : 'main'}`} target="_blank" rel="noopener noreferrer">
+        <a className="btn btn-ghost btn-sm" href={`${repository}/compare/${current}...${compareTarget}`} target="_blank" rel="noopener noreferrer">
           {t('system_info.source_compare')}
         </a>
       )}
@@ -68,7 +71,10 @@ export function SourceUpdateActions({ apiBase }: { apiBase: string }) {
       )}
       <div role="status">
         {busy && t('system_info.source_updating')}
-        {!busy && (error || status?.state === 'failed') && t('system_info.source_update_failed')}
+        {!busy && failed && (
+          reason ? t(`system_info.source_update_${reason}`, { branch: status?.branch }) :
+            t('system_info.source_update_failed')
+        )}
       </div>
     </div>
   );

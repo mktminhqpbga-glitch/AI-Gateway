@@ -1,6 +1,7 @@
 package management
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -46,5 +47,39 @@ func TestSourceUpdateQueuesOnlyTheAdvertisedCommit(t *testing.T) {
 	pending, err := os.ReadFile(filepath.Join(dir, "request"))
 	if err != nil || string(pending) != latest+"\n" {
 		t.Fatal("expected exactly the advertised commit in the pending request")
+	}
+}
+
+func TestSourceUpdateReportsBlockedBranch(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AI_GATEWAY_UPDATE_DIR", dir)
+	latest := strings.Repeat("b", 40)
+	status := sourceUpdateStatus{Current: strings.Repeat("a", 40), Latest: latest, State: "blocked",
+		Branch: "main", Reason: "non_fast_forward"}
+	body, err := json.Marshal(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "status.json"), body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.GET("/", (&Handler{}).SourceUpdate)
+	router.POST("/", (&Handler{}).SourceUpdate)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "127.0.0.1:4567"
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	var got sourceUpdateStatus
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got != status {
+		t.Fatalf("expected blocked branch detail, got HTTP %d: %s", rec.Code, rec.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"commit":"`+latest+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "127.0.0.1:4567"
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("blocked update accepted: HTTP %d", rec.Code)
 	}
 }

@@ -145,19 +145,32 @@ Issues and PRs are welcome. Include reproduction steps, backend and UI versions,
 
 ### Cập nhật và khởi động lại trên Codex Cloud
 
-Trong trang **Hệ thống**, **So sánh phiên bản** mở diff giữa commit đang chạy và
-`main` của AI-Gateway. **Cập nhật và khởi động lại** bật khi có commit mới.
-Luồng này yêu cầu CLIProxyAPI chạy qua trình giám sát cục bộ. Dùng cùng thư mục
-runtime và cấu hình khi cần khởi động lại trình giám sát:
+Trong trang **Hệ thống**, **So sánh phiên bản** mở diff giữa bản đang chạy và
+nhánh cập nhật của AI-Gateway. Trình giám sát theo dõi nhánh của checkout, hoặc
+nhánh trong `AI_GATEWAY_UPDATE_BRANCH` nếu được đặt. Khi checkout đang ở một
+commit tách rời và chưa chỉ định nhánh, trình giám sát dùng `main`.
+**Cập nhật và khởi động lại** bật khi nhánh đó có commit kế tiếp trong cùng lịch sử.
+
+Nếu đang chạy phiên bản `work-…` với trình giám sát cũ, tải script mới một lần
+từ nhánh `work`. Đặt `repo`, `tools` và `runtime` thành các đường dẫn đang
+dùng trên máy của bạn:
 
 ```bash
-bash /workspace/AI-Gateway/scripts/cloud-supervise.sh \
-  /workspace/AI-Gateway /workspace/.ai-gateway-tools \
-  /path/to/runtime /path/to/runtime/config.yaml
+git -C "$repo" fetch --no-tags origin refs/heads/work &&
+  git -C "$repo" show FETCH_HEAD:scripts/cloud-supervise.sh > "$runtime/cloud-supervise.sh"
+```
+
+Dừng trình giám sát cũ bằng cách bạn dùng để quản lý nó. Sau đó khởi động
+script mới với biến môi trường chứa khóa quản trị hiện có và cùng cấu hình:
+
+```bash
+AI_GATEWAY_UPDATE_BRANCH=work bash "$runtime/cloud-supervise.sh" \
+  "$repo" "$tools" "$runtime" "$runtime/config.yaml"
 ```
 
 Runtime phải là thư mục riêng có thư mục con `static`. Backend lắng nghe
-`127.0.0.1:8317` và dùng khóa quản trị hiện có. Trình giám sát build ứng viên
+`127.0.0.1:8317` theo mặc định. Nếu dùng cổng khác trong cấu hình, đặt
+`AI_GATEWAY_UPDATE_PORT` tương ứng khi khởi động trình giám sát. Trình giám sát build ứng viên
 trong runtime, kiểm tra `/healthz` và bản HTML trước khi ghi nhận commit đang
 chạy, và khởi động lại bản trước nếu ứng viên không lên. Nhật ký build ở
 `update/build.log` trong runtime. Checkout Git và dữ liệu tenant được giữ ở chỗ

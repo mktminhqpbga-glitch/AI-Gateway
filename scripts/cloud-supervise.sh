@@ -12,6 +12,21 @@ tools_dir=$(realpath "$2")
 runtime=$(realpath "$3")
 config=$(realpath "$4")
 origin=https://github.com/mktminhqpbga-glitch/AI-Gateway.git
+branch=${AI_GATEWAY_UPDATE_BRANCH:-}
+if [[ -z "$branch" ]]; then
+  branch=$(git -C "$repo" symbolic-ref --quiet --short HEAD) || branch=main
+fi
+ref="refs/heads/$branch"
+if [[ ! "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || ! git check-ref-format "$ref"; then
+  printf 'Invalid AI-Gateway update branch: %s\n' "$branch" >&2
+  exit 2
+fi
+port=${AI_GATEWAY_UPDATE_PORT:-8317}
+if [[ ! "$port" =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
+  printf 'Invalid AI-Gateway runtime port: %s\n' "$port" >&2
+  exit 2
+fi
+base_url="http://127.0.0.1:$port"
 export PATH="$tools_dir/bin:$tools_dir/go-1.26.10/go/bin:$PATH"
 export GOTOOLCHAIN=local GOMODCACHE="$tools_dir/go-mod" GOCACHE="$tools_dir/go-cache" GOPATH="$tools_dir/go-work"
 export BUN_INSTALL_CACHE_DIR="$tools_dir/bun-cache" XDG_CONFIG_HOME="$tools_dir/bun-config"
@@ -28,6 +43,7 @@ child=
 active_stage=
 stage=
 state=idle
+reason=
 if [[ -f "$AI_GATEWAY_UPDATE_DIR/active" ]]; then
   read -r recorded_commit recorded_stage < "$AI_GATEWAY_UPDATE_DIR/active"
   if [[ "$recorded_commit" =~ ^[a-f0-9]{40}$ && "$recorded_stage" =~ ^candidate\.[A-Za-z0-9]+$ &&
@@ -40,7 +56,8 @@ if [[ -f "$AI_GATEWAY_UPDATE_DIR/active" ]]; then
 fi
 
 publish() {
-  printf '{"current":"%s","latest":"%s","state":"%s"}\n' "$current" "$latest" "$state" > "$AI_GATEWAY_UPDATE_DIR/status.tmp"
+  printf '{"current":"%s","latest":"%s","state":"%s","branch":"%s","reason":"%s"}\n' \
+    "$current" "$latest" "$state" "$branch" "$reason" > "$AI_GATEWAY_UPDATE_DIR/status.tmp"
   mv "$AI_GATEWAY_UPDATE_DIR/status.tmp" "$AI_GATEWAY_UPDATE_DIR/status.json"
 }
 
@@ -61,8 +78,8 @@ start_child() {
   child=$!
   for ((attempt=0; attempt<40; attempt++)); do
     kill -0 "$child" 2>/dev/null || return 1
-    if curl -fsS --max-time 1 http://127.0.0.1:8317/healthz >/dev/null 2>&1 &&
-      curl -fsS --max-time 2 http://127.0.0.1:8317/management.html | cmp -s "$html" -; then
+    if curl -fsS --max-time 1 "$base_url/healthz" >/dev/null 2>&1 &&
+      curl -fsS --max-time 2 "$base_url/management.html" | cmp -s "$html" -; then
       return 0
     fi
     sleep 0.25
@@ -70,15 +87,49 @@ start_child() {
   return 1
 }
 
+remote_tip() {
+  local target
+  target=$(timeout 15s git -C "$repo" ls-remote --exit-code "$origin" "$ref" | cut -f1) || return 1
+  [[ "$target" =~ ^[a-f0-9]{40}$ ]] || return 1
+  printf '%s\n' "$target"
+}
+
+refresh_latest() {
+  local target
+  latest=
+  if ! target=$(remote_tip); then
+    state=blocked
+    reason=source_unavailable
+  elif ! git -C "$repo" cat-file -e "$target^{commit}" 2>/dev/null &&
+       ! timeout 30s git -C "$repo" fetch --quiet --no-tags --no-write-fetch-head "$origin" "$ref" \
+         > "$AI_GATEWAY_UPDATE_DIR/source.log" 2>&1; then
+    state=blocked
+    reason=source_unavailable
+  elif ! git -C "$repo" cat-file -e "$target^{commit}" 2>/dev/null; then
+    state=blocked
+    reason=source_unavailable
+  elif ! git -C "$repo" merge-base --is-ancestor "$current" "$target"; then
+    state=blocked
+    reason=non_fast_forward
+  else
+    latest=$target
+    if [[ "$state" == blocked ]]; then
+      state=idle
+      reason=
+    fi
+  fi
+  publish
+}
+
 build_candidate() {
-  local target=$1
-  git -C "$repo" fetch --no-tags "$origin" refs/heads/main || return 1
-  [[ "$(git -C "$repo" rev-parse FETCH_HEAD)" == "$target" ]] || return 1
-  git -C "$repo" merge-base --is-ancestor "$current" "$target" || return 1
+  local target=$1 build_date
   git -C "$repo" archive "$target" | tar -xf - -C "$stage" || return 1
   (cd "$stage" && bun install --frozen-lockfile && VERSION="$target" bun run build) || return 1
+  build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ) || return 1
   (cd "$stage/backend" &&
-    GOPROXY='https://proxy.golang.org|direct' go build -mod=readonly -p 4 -ldflags "-X main.Version=$target -X main.Commit=$target" -o "$stage/cli-proxy-api" ./cmd/server)
+    GOPROXY='https://proxy.golang.org|direct' go build -buildvcs=false -mod=readonly -p 4 \
+      -ldflags "-X main.Version=$branch-${target:0:7} -X main.Commit=$target -X main.BuildDate=$build_date" \
+      -o "$stage/cli-proxy-api" ./cmd/server)
 }
 
 publish
@@ -86,18 +137,27 @@ start_child "$binary" "$panel"
 next_check=0
 while kill -0 "$child" 2>/dev/null; do
   if (( SECONDS >= next_check )); then
-    latest=$(timeout 15s git -C "$repo" ls-remote --exit-code "$origin" refs/heads/main | cut -f1) || latest=
-    [[ "$latest" =~ ^[a-f0-9]{40}$ ]] || latest=
-    publish
+    refresh_latest
     next_check=$((SECONDS + 30))
   fi
   if [[ -f "$AI_GATEWAY_UPDATE_DIR/request" ]]; then
     IFS= read -r target < "$AI_GATEWAY_UPDATE_DIR/request"
+    if [[ "$target" != "$latest" || "$target" == "$current" || ! "$target" =~ ^[a-f0-9]{40}$ ]] ||
+       [[ "$(remote_tip)" != "$target" ]]; then
+      rm -f "$AI_GATEWAY_UPDATE_DIR/request"
+      refresh_latest
+      if [[ "$state" != blocked ]]; then
+        state=failed
+        reason=target_changed
+        publish
+      fi
+      continue
+    fi
     state=building
+    reason=
     publish
     stage=$(mktemp -d "$runtime/candidate.XXXXXX")
-    if [[ "$target" == "$latest" && "$target" != "$current" && "$target" =~ ^[a-f0-9]{40}$ ]] &&
-      build_candidate "$target" > "$AI_GATEWAY_UPDATE_DIR/build.log" 2>&1; then
+    if build_candidate "$target" > "$AI_GATEWAY_UPDATE_DIR/build.log" 2>&1; then
       state=restarting
       publish
       stop_child
@@ -114,9 +174,11 @@ while kill -0 "$child" 2>/dev/null; do
         stop_child
         start_child "$binary" "$panel"
         state=failed
+        reason=startup_failed
       fi
     else
       state=failed
+      reason=build_failed
     fi
     [[ "$stage" == "$active_stage" ]] || rm -rf "$stage"
     publish

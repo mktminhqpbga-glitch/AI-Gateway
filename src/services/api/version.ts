@@ -7,7 +7,9 @@ import { apiClient } from './client';
 export type SourceUpdateStatus = {
   current: string;
   latest: string;
-  state: 'idle' | 'building' | 'restarting' | 'failed';
+  state: 'idle' | 'building' | 'restarting' | 'failed' | 'blocked';
+  branch?: string;
+  reason?: 'source_unavailable' | 'non_fast_forward' | 'target_changed' | 'build_failed' | 'startup_failed';
 };
 
 export const versionApi = {
