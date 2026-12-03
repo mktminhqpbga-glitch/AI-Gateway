@@ -29,6 +29,7 @@ func connectionProbeBody(model, provider string) []byte {
 func (s *Server) TestAIConnection(c *gin.Context) {
 	var request struct {
 		Model string `json:"model"`
+		Kind  string `json:"kind"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
 	if c.ShouldBindJSON(&request) != nil || request.Model == "" || len(request.Model) > 200 {
@@ -58,47 +59,44 @@ func (s *Server) TestAIConnection(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Model không có trong danh mục CLI"})
 		return
 	}
-	body := connectionProbeBody(request.Model, provider)
+	if request.Kind == "" {
+		request.Kind = "text"
+	}
+	imageModel := tenantImageEndpointSupportsModel(request.Model)
+	videoModel := openai.SupportsVideoGeneration(request.Model)
+	if !(request.Kind == "text" && !imageModel && !videoModel ||
+		request.Kind == "image" && imageModel || request.Kind == "video" && videoModel) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Model không hỗ trợ loại test đã chọn"})
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 120*time.Second)
 	defer cancel()
 	start := time.Now()
-	rec := httptest.NewRecorder()
-	inner, _ := gin.CreateTestContext(rec)
-	inner.Request, _ = http.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
-	inner.Request.Header.Set("Content-Type", "application/json")
-	inner.Set("userApiKey", "management-connection-test")
-	handler.ChatCompletions(inner)
-	var result struct {
-		Choices []struct {
-			Message struct {
-				Content any `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	valid := json.Unmarshal(rec.Body.Bytes(), &result) == nil && len(result.Choices) > 0 && result.Choices[0].Message.Content != nil
+	status, stage, valid := runConnectionProbe(ctx, handler, request.Model, provider, request.Kind)
 	probeTimedOut := ctx.Err() == context.DeadlineExceeded && c.Request.Context().Err() == nil
-	ok := !probeTimedOut && rec.Code >= 200 && rec.Code < 300 && valid
+	ok := !probeTimedOut && status >= 200 && status < 300 && valid
 	reason := ""
 	if !ok {
 		switch {
 		case probeTimedOut:
 			reason = "probe_timeout"
-		case rec.Code == http.StatusGatewayTimeout || ctx.Err() == context.DeadlineExceeded:
+		case status == http.StatusGatewayTimeout || ctx.Err() == context.DeadlineExceeded:
 			reason = "upstream_timeout"
-		case rec.Code >= 500:
+		case status >= 500:
 			reason = "upstream_unavailable"
-		case rec.Code == http.StatusUnauthorized || rec.Code == http.StatusForbidden:
+		case status == http.StatusUnauthorized || status == http.StatusForbidden:
 			reason = "provider_auth_rejected"
-		case rec.Code == http.StatusTooManyRequests:
+		case status == http.StatusTooManyRequests:
 			reason = "provider_rate_limited"
-		case rec.Code >= 200 && rec.Code < 300:
+		case status >= 200 && status < 300:
 			reason = "invalid_ai_response"
 		default:
 			reason = "upstream_request_failed"
 		}
 	}
-	fields := log.Fields{"component": "connection_test", "stage": "chat_completions", "model": request.Model,
-		"provider": provider, "upstream_status": rec.Code, "duration_ms": time.Since(start).Milliseconds(), "result": "success"}
+	fields := log.Fields{"component": "connection_test", "stage": stage, "model": request.Model,
+		"provider": provider, "upstream_status": status, "duration_ms": time.Since(start).Milliseconds(), "result": "success"}
 	if !ok {
 		fields["result"] = "failed"
 		fields["reason"] = reason
@@ -106,7 +104,78 @@ func (s *Server) TestAIConnection(c *gin.Context) {
 	} else {
 		log.WithFields(fields).Info("AI connection test succeeded")
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": ok, "status": rec.Code,
+	c.JSON(http.StatusOK, gin.H{"ok": ok, "status": status,
 		"duration_ms": time.Since(start).Milliseconds(), "model": request.Model, "provider": provider,
-		"stage": "chat_completions", "reason": reason})
+		"stage": stage, "reason": reason})
+}
+
+func runConnectionProbe(ctx context.Context, handler *openai.OpenAIAPIHandler, model, provider, kind string) (status int, stage string, valid bool) {
+	switch kind {
+	case "image":
+		body, _ := json.Marshal(gin.H{"model": model, "prompt": "A red circle on a white background.", "n": 1})
+		rec := callConnectionProbe(ctx, http.MethodPost, "/v1/images/generations", body, "", handler.ImagesGenerations)
+		var result struct {
+			Data []struct {
+				URL    string `json:"url"`
+				Base64 string `json:"b64_json"`
+			} `json:"data"`
+		}
+		valid := json.Unmarshal(rec.Body.Bytes(), &result) == nil && len(result.Data) > 0 &&
+			(result.Data[0].URL != "" || result.Data[0].Base64 != "")
+		return rec.Code, "image_generation", valid
+	case "video":
+		body, _ := json.Marshal(gin.H{"model": model, "prompt": "A red circle moving slowly on a white background.", "seconds": "1"})
+		rec := callConnectionProbe(ctx, http.MethodPost, "/openai/v1/videos", body, "", handler.VideosCreate)
+		const stage = "video_generation"
+		var video struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		}
+		ticker := time.NewTicker(3 * time.Second)
+		defer ticker.Stop()
+		for {
+			if rec.Code < 200 || rec.Code >= 300 || json.Unmarshal(rec.Body.Bytes(), &video) != nil || video.ID == "" {
+				return rec.Code, stage, false
+			}
+			switch video.Status {
+			case "completed":
+				return rec.Code, stage, true
+			case "queued", "in_progress":
+			default:
+				return rec.Code, stage, false
+			}
+			select {
+			case <-ctx.Done():
+				return http.StatusGatewayTimeout, stage, false
+			case <-ticker.C:
+				id := video.ID
+				rec = callConnectionProbe(ctx, http.MethodGet, "/openai/v1/videos", nil, id, handler.VideosRetrieve)
+				video.ID, video.Status = "", ""
+			}
+		}
+	default:
+		rec := callConnectionProbe(ctx, http.MethodPost, "/v1/chat/completions", connectionProbeBody(model, provider), "", handler.ChatCompletions)
+		var result struct {
+			Choices []struct {
+				Message struct {
+					Content any `json:"content"`
+				} `json:"message"`
+			} `json:"choices"`
+		}
+		valid := json.Unmarshal(rec.Body.Bytes(), &result) == nil && len(result.Choices) > 0 && result.Choices[0].Message.Content != nil
+		return rec.Code, "chat_completions", valid
+	}
+}
+
+func callConnectionProbe(ctx context.Context, method, path string, body []byte, videoID string, handle gin.HandlerFunc) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	inner, _ := gin.CreateTestContext(rec)
+	inner.Request = httptest.NewRequest(method, path, bytes.NewReader(body)).WithContext(ctx)
+	inner.Request.Header.Set("Content-Type", "application/json")
+	inner.Set("userApiKey", "management-connection-test")
+	if videoID != "" {
+		inner.AddParam("video_id", videoID)
+	}
+	handle(inner)
+	return rec
 }

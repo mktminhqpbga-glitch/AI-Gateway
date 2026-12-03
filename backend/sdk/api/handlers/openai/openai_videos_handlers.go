@@ -163,12 +163,13 @@ func isSoraVideosModel(model string) bool {
 	return baseModel == defaultOpenAIVideosModel || strings.HasPrefix(baseModel, defaultOpenAIVideosModel+"-")
 }
 
-func isSupportedVideosModel(model string) bool {
+// SupportsVideoGeneration reports whether the video creation handler accepts the model.
+func SupportsVideoGeneration(model string) bool {
 	return isXAIVideosModel(model) || isSoraVideosModel(model)
 }
 
 func rejectUnsupportedVideosModel(c *gin.Context, model string) bool {
-	if isSupportedVideosModel(model) {
+	if SupportsVideoGeneration(model) {
 		return false
 	}
 

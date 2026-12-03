@@ -109,3 +109,82 @@ func TestConnectionProbeUsesMinimalReasoningOnlyForMeta(t *testing.T) {
 		}
 	}
 }
+
+type mediaConnectionProbeExecutor struct {
+	codexSearchCaptureExecutor
+	calls []string
+}
+
+func (e *mediaConnectionProbeExecutor) Identifier() string { return "xai" }
+
+func (e *mediaConnectionProbeExecutor) Execute(_ context.Context, _ *auth.Auth, req coreexecutor.Request, _ coreexecutor.Options) (coreexecutor.Response, error) {
+	if req.Model == "grok-imagine-image" {
+		e.calls = append(e.calls, "image")
+		return coreexecutor.Response{Payload: []byte(`{"data":[{"b64_json":"aW1hZ2U="}]}`)}, nil
+	}
+	var request struct {
+		ID string `json:"request_id"`
+	}
+	if err := json.Unmarshal(req.Payload, &request); err != nil {
+		return coreexecutor.Response{}, err
+	}
+	if request.ID != "" {
+		e.calls = append(e.calls, "video-status")
+		return coreexecutor.Response{Payload: []byte(`{"status":"done"}`)}, nil
+	}
+	e.calls = append(e.calls, "video-create")
+	return coreexecutor.Response{Payload: []byte(`{"request_id":"connection-probe-video","status":"pending"}`)}, nil
+}
+
+func TestManagementConnectionProbeMedia(t *testing.T) {
+	t.Setenv("MANAGEMENT_PASSWORD", "test-management-key")
+	server := newTestServer(t)
+	executor := &mediaConnectionProbeExecutor{}
+	manager := server.handlers.AuthManager
+	manager.RegisterExecutor(executor)
+	const clientID = "connection-probe-media-test"
+	if _, err := manager.Register(context.Background(), &auth.Auth{
+		ID: clientID, Provider: "xai", Status: auth.StatusActive,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	models := registry.GetGlobalRegistry()
+	models.RegisterClient(clientID, "xai", []*registry.ModelInfo{
+		{ID: "grok-imagine-image", OwnedBy: "xai"},
+		{ID: "grok-imagine-video", OwnedBy: "xai"},
+	})
+	manager.RefreshSchedulerEntry(clientID)
+	t.Cleanup(func() { models.UnregisterClient(clientID) })
+
+	for _, tc := range []struct {
+		kind, model, stage string
+		status             int
+	}{
+		{"video", "grok-imagine-image", "", http.StatusBadRequest},
+		{"image", "grok-imagine-image", "image_generation", http.StatusOK},
+		{"video", "grok-imagine-video", "video_generation", http.StatusOK},
+	} {
+		body, _ := json.Marshal(map[string]string{"kind": tc.kind, "model": tc.model})
+		req := httptest.NewRequest(http.MethodPost, "/v8/management/server/connection-test", strings.NewReader(string(body)))
+		req.RemoteAddr = "127.0.0.1:4567"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer test-management-key")
+		rec := httptest.NewRecorder()
+		server.engine.ServeHTTP(rec, req)
+		if rec.Code != tc.status {
+			t.Fatalf("%s probe HTTP %d, want %d: %s", tc.kind, rec.Code, tc.status, rec.Body.String())
+		}
+		if tc.status == http.StatusOK {
+			var result struct {
+				OK    bool   `json:"ok"`
+				Stage string `json:"stage"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || !result.OK || result.Stage != tc.stage {
+				t.Fatalf("%s probe failed: %s (%v)", tc.kind, rec.Body.String(), err)
+			}
+		}
+	}
+	if got := strings.Join(executor.calls, ","); got != "image,video-create,video-status" {
+		t.Fatalf("unexpected upstream calls: %s", got)
+	}
+}

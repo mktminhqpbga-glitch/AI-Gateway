@@ -312,7 +312,7 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			}
 			seen[id] = true
 			provider, _ := item["owned_by"].(string)
-			items = append(items, gin.H{"id": id, "provider": provider, "image_generation": tenantImageEndpointSupportsModel(id)})
+			items = append(items, gin.H{"id": id, "provider": provider, "image_generation": tenantImageEndpointSupportsModel(id), "video_generation": openai.SupportsVideoGeneration(id)})
 		}
 		c.Header("Cache-Control", "no-store")
 		c.JSON(http.StatusOK, gin.H{"data": items, "note": "Chỉ danh mục có sẵn, chưa xác nhận khả năng tạo ảnh/video của từng model"})

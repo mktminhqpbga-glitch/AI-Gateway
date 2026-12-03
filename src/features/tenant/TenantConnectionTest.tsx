@@ -6,7 +6,9 @@ import { tenantRequest } from './tenantApi';
 import styles from './TenantConnectionTest.module.scss';
 
 type Check = { name: string; ok: boolean; milliseconds: number; info: string };
-type Model = { id: string; provider: string; image_generation?: boolean };
+type ProbeKind = 'text' | 'image' | 'video';
+const probeKinds: ProbeKind[] = ['text', 'image', 'video'];
+type Model = { id: string; provider: string; image_generation?: boolean; video_generation?: boolean };
 
 export function TenantConnectionTest() {
   const { t } = useTranslation();
@@ -14,9 +16,16 @@ export function TenantConnectionTest() {
   const managementKey = useAuthStore((state) => state.managementKey);
   const [checks, setChecks] = useState<Check[]>([]);
   const [models, setModels] = useState<Model[]>([]);
+  const [kind, setKind] = useState<ProbeKind>('text');
   const [model, setModel] = useState('');
   const [busy, setBusy] = useState(false);
   const sequence = useRef(0);
+  const probeLabel = t(`tenant_tools.probe_${kind}`);
+  const availableModels = models.filter((item) => {
+    if (kind === 'image') return item.image_generation;
+    if (kind === 'video') return item.video_generation;
+    return !item.image_generation && !item.video_generation;
+  });
 
   useEffect(() => {
     sequence.current++;
@@ -36,7 +45,7 @@ export function TenantConnectionTest() {
     const client = apiClient.captureConnection(current);
     setBusy(true);
     if (probeAI) {
-      setChecks((rows) => rows.filter((row) => row.name !== t('tenant_tools.ai_test')));
+      setChecks((rows) => rows.filter((row) => row.name !== probeLabel));
     } else {
       setChecks([]);
       setModels([]);
@@ -65,10 +74,10 @@ export function TenantConnectionTest() {
       }
     };
     if (probeAI) {
-      await perform(t('tenant_tools.ai_test'), async () => {
+      await perform(probeLabel, async () => {
         const result = await client.post<{ ok: boolean; status: number; duration_ms: number; provider?: string; stage?: string; reason?: string }>(
           '/server/connection-test',
-          { model },
+          { model, kind },
           { timeout: 130000 }
         ).catch((error: unknown) => {
           if (error instanceof Error && 'status' in error && error.status === 499) {
@@ -92,7 +101,10 @@ export function TenantConnectionTest() {
                   : t('tenant_tools.ai_upstream_failed', { defaultValue: 'The AI/provider route failed.' });
           throw new Error(`${t('tenant_tools.ai_failed', { status: result.status })} ${cause} · ${model} · ${result.provider || 'unknown'} · ${result.stage || 'chat_completions'}`);
         }
-        return t('tenant_tools.ai_ok', { model, ms: result.duration_ms });
+        return t(kind === 'text' ? 'tenant_tools.ai_ok' : 'tenant_tools.media_ok', {
+          model,
+          ms: result.duration_ms,
+        });
       });
     } else {
       await perform(t('tenant_tools.management'), async () => {
@@ -146,18 +158,36 @@ export function TenantConnectionTest() {
         <h3>{t('tenant_tools.ai_test')}</h3>
         <p>{t('tenant_tools.cost_notice')}</p>
         <label>
-          {t('tenant_tools.model')}
-          <select aria-label={t('tenant_tools.model')} value={model} disabled={busy} onChange={(event) => setModel(event.target.value)}>
-            <option value="">{t('tenant_tools.select_model')}</option>
-            {models
-              .filter((item) => !item.image_generation)
-              .map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.id} ({item.provider})
-                </option>
-              ))}
+          {t('tenant_tools.probe_kind')}
+          <select
+            value={kind}
+            disabled={busy}
+            onChange={(event) => {
+              const nextKind = probeKinds.find((item) => item === event.target.value);
+              if (!nextKind) return;
+              setKind(nextKind);
+              setModel('');
+            }}
+          >
+            {probeKinds.map((item) => (
+              <option key={item} value={item}>{t(`tenant_tools.probe_${item}`)}</option>
+            ))}
           </select>
         </label>
+        <label>
+          {t('tenant_tools.probe_model')}
+          <select value={model} disabled={busy} onChange={(event) => setModel(event.target.value)}>
+            <option value="">{t('tenant_tools.select_model')}</option>
+            {availableModels.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.id} ({item.provider})
+              </option>
+            ))}
+          </select>
+        </label>
+        {models.length > 0 && availableModels.length === 0 && (
+          <p>{t('tenant_tools.no_probe_models')}</p>
+        )}
         <button
           className="btn btn-secondary"
           disabled={busy || !model}
