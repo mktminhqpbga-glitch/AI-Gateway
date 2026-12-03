@@ -107,6 +107,7 @@
     "cost_notice": "Sends a short real request to the selected model. Provider charges may apply.",
     "run_ai": "Send AI test request",
     "ai_failed": "AI test failed or returned no usable response (HTTP {{status}}).",
+    "ai_probe_timeout": "The AI test timed out after 2 minutes.",
     "ai_timeout": "Timed out waiting for the AI/provider route.",
     "ai_auth_rejected": "The provider rejected authentication; check the provider account.",
     "ai_rate_limited": "The provider rate limited the request; try again later.",

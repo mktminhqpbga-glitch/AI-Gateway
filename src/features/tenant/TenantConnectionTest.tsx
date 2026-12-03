@@ -69,9 +69,18 @@ export function TenantConnectionTest() {
         const result = await client.post<{ ok: boolean; status: number; duration_ms: number; provider?: string; stage?: string; reason?: string }>(
           '/server/connection-test',
           { model },
-          { timeout: 50000 }
-        );
+          { timeout: 130000 }
+        ).catch((error: unknown) => {
+          if (error instanceof Error && 'status' in error && error.status === 499) {
+            throw new Error(t('tenant_tools.ai_probe_timeout'));
+          }
+          throw error;
+        });
         if (!result.ok) {
+          if (result.reason === 'probe_timeout' ||
+              (result.status === 499 && result.reason === 'upstream_timeout')) {
+            throw new Error(t('tenant_tools.ai_probe_timeout'));
+          }
           const cause = result.reason === 'upstream_timeout'
             ? t('tenant_tools.ai_timeout', { defaultValue: 'Timed out waiting for the AI/provider route.' })
             : result.reason === 'provider_auth_rejected'

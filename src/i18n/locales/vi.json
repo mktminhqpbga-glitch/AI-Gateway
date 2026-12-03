@@ -107,6 +107,7 @@
     "cost_notice": "Gửi yêu cầu thật ngắn tới model đã chọn. Có thể phát sinh phí từ nhà cung cấp.",
     "run_ai": "Gửi yêu cầu test AI",
     "ai_failed": "Test AI thất bại hoặc không có phản hồi sử dụng được (HTTP {{status}}).",
+    "ai_probe_timeout": "Phép Test đã hết thời gian chờ sau 2 phút",
     "ai_timeout": "Hết thời gian chờ phản hồi từ tuyến AI/provider.",
     "ai_auth_rejected": "Provider từ chối xác thực; hãy kiểm tra tài khoản provider.",
     "ai_rate_limited": "Provider giới hạn số yêu cầu; hãy thử lại sau.",

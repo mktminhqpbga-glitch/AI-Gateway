@@ -59,7 +59,7 @@ func (s *Server) TestAIConnection(c *gin.Context) {
 		return
 	}
 	body := connectionProbeBody(request.Model, provider)
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 120*time.Second)
 	defer cancel()
 	start := time.Now()
 	rec := httptest.NewRecorder()
@@ -76,10 +76,13 @@ func (s *Server) TestAIConnection(c *gin.Context) {
 		} `json:"choices"`
 	}
 	valid := json.Unmarshal(rec.Body.Bytes(), &result) == nil && len(result.Choices) > 0 && result.Choices[0].Message.Content != nil
-	ok := rec.Code >= 200 && rec.Code < 300 && valid
+	probeTimedOut := ctx.Err() == context.DeadlineExceeded && c.Request.Context().Err() == nil
+	ok := !probeTimedOut && rec.Code >= 200 && rec.Code < 300 && valid
 	reason := ""
 	if !ok {
 		switch {
+		case probeTimedOut:
+			reason = "probe_timeout"
 		case rec.Code == http.StatusGatewayTimeout || ctx.Err() == context.DeadlineExceeded:
 			reason = "upstream_timeout"
 		case rec.Code >= 500:
