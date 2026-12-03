@@ -90,3 +90,22 @@ func TestManagementConnectionProbeRequiresAuthAndUsesModelRouting(t *testing.T) 
 		t.Fatalf("failed probe lacks diagnosis HTTP %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestConnectionProbeUsesMinimalReasoningOnlyForMeta(t *testing.T) {
+	for _, tc := range []struct {
+		provider string
+		want     string
+	}{{"meta", "minimal"}, {"codex", ""}} {
+		var body struct {
+			Model           string `json:"model"`
+			ReasoningEffort string `json:"reasoning_effort"`
+			MaxTokens       int    `json:"max_tokens"`
+		}
+		if err := json.Unmarshal(connectionProbeBody("probe-model", tc.provider), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Model != "probe-model" || body.MaxTokens != 16 || body.ReasoningEffort != tc.want {
+			t.Fatalf("provider %s: probe body = %+v", tc.provider, body)
+		}
+	}
+}

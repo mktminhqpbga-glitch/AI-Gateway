@@ -13,6 +13,18 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+func connectionProbeBody(model, provider string) []byte {
+	probe := gin.H{"model": model, "stream": false,
+		"messages": []gin.H{{"role": "user", "content": "Reply with OK."}}, "max_tokens": 16}
+	// Meta Muse may otherwise spend most of the upstream gateway window on
+	// reasoning before this tiny connectivity check produces an answer.
+	if provider == "meta" {
+		probe["reasoning_effort"] = "minimal"
+	}
+	body, _ := json.Marshal(probe)
+	return body
+}
+
 // TestAIConnection uses the same authenticated model routing as normal requests.
 func (s *Server) TestAIConnection(c *gin.Context) {
 	var request struct {
@@ -46,8 +58,7 @@ func (s *Server) TestAIConnection(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Model không có trong danh mục CLI"})
 		return
 	}
-	body, _ := json.Marshal(gin.H{"model": request.Model, "stream": false,
-		"messages": []gin.H{{"role": "user", "content": "Reply with OK."}}, "max_tokens": 16})
+	body := connectionProbeBody(request.Model, provider)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 45*time.Second)
 	defer cancel()
 	start := time.Now()
