@@ -1,0 +1,143 @@
+package api
+
+import (
+	"bytes"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/MoeForge/moego/json"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/tenantcli"
+)
+
+func TestMuseVideoPluginTenantRoute(t *testing.T) {
+	const token = "test-muse-worker-token-long"
+	var posts atomic.Int32
+	created := make(chan string, 1)
+	mp4 := []byte("\x00\x00\x00\x18ftypmp42fixture")
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			t.Error("worker did not receive its dedicated credential")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		path := strings.TrimPrefix(r.URL.Path, "/jobs/")
+		id, action, _ := strings.Cut(path, "/")
+		if !museVideoJobID.MatchString(id) {
+			t.Errorf("invalid plugin job ID %q", id)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if r.Method == http.MethodPost {
+			var params map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&params); err != nil || !strings.Contains(params["prompt"], "A red circle") {
+				t.Error("worker did not receive video prompt")
+			}
+			if posts.Add(1) != 1 {
+				t.Error("job was submitted more than once")
+			}
+			created <- id
+			// Simulate loss of the receipt: the GET path can still find the job.
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		if action == "video" {
+			w.Header().Set("Content-Type", "video/mp4")
+			_, _ = w.Write(mp4)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"id":%q,"status":"completed"}`, id)
+	}))
+	defer worker.Close()
+	t.Setenv("MUSE_VIDEO_PLUGIN_TOKEN", token)
+	t.Setenv("MUSE_VIDEO_PLUGIN_URL", worker.URL)
+	t.Setenv("MANAGEMENT_PASSWORD", "local-test")
+	server := newTestServer(t)
+	t.Cleanup(server.tenantAPI.Stop)
+
+	call := func(method, path, key, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:9000"
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "muse-video-test")
+		rec := httptest.NewRecorder()
+		server.engine.ServeHTTP(rec, req)
+		return rec
+	}
+	catalog := call(http.MethodGet, "/v0/management/tenants/catalog", "local-test", "")
+	if catalog.Code != http.StatusOK || !strings.Contains(catalog.Body.String(), museVideoModel) {
+		t.Fatalf("missing Muse video catalog entry: %d %s", catalog.Code, catalog.Body)
+	}
+	account := call(http.MethodPost, "/v0/management/tenants/accounts", "local-test",
+		`{"name":"Muse customer","monthly_limit":10,"requests_per_minute":60,"models":[{"kind":"video","upstream_model":"muse-web-video","price_credits":2}]}`)
+	var customer tenantcli.AccountCreated
+	if account.Code != http.StatusCreated || json.Unmarshal(account.Body.Bytes(), &customer) != nil || len(customer.Models) != 1 {
+		t.Fatalf("creating Muse customer failed: HTTP %d", account.Code)
+	}
+	capabilities := call(http.MethodGet, "/v1/tenant/capabilities", customer.APIKey, "")
+	var routes struct {
+		Data []struct {
+			Generate   bool
+			References bool
+		}
+	}
+	if capabilities.Code != http.StatusOK || json.Unmarshal(capabilities.Body.Bytes(), &routes) != nil ||
+		len(routes.Data) != 1 || !routes.Data[0].Generate || routes.Data[0].References {
+		t.Fatalf("Muse video capability must advertise generation without reference uploads: %s", capabilities.Body)
+	}
+	rec := call(http.MethodPost, "/v1/tenant/models/"+customer.Models[0].ID+"/video/generate", customer.APIKey,
+		`{"prompt":"A red circle","seconds":"4","aspect_ratio":"9:16","resolution":"720p"}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("submitting Muse job failed: HTTP %d %s", rec.Code, rec.Body)
+	}
+
+	var id string
+	select {
+	case id = <-created:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Muse plugin did not receive a job")
+	}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		rec = call(http.MethodGet, "/v1/tenant/jobs/"+id, customer.APIKey, "")
+		var result struct {
+			Status string               `json:"status"`
+			Output struct{ URL string } `json:"output"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Status == "failed" || result.Status == "unknown" {
+			t.Fatalf("Muse job failed: %s", rec.Body)
+		}
+		if result.Status != "completed" {
+			continue
+		}
+		media := call(http.MethodGet, result.Output.URL, customer.APIKey, "")
+		if media.Code != 200 || !bytes.Equal(media.Body.Bytes(), mp4) {
+			t.Fatalf("download failed: %d", media.Code)
+		}
+		if denied := call(http.MethodGet, result.Output.URL, "invalid", ""); denied.Code != 401 {
+			t.Fatalf("unauthenticated download HTTP %d", denied.Code)
+		}
+		if used := server.tenantAPI.Store.Usage(customer.User.ID, customer.Key.ID); used != 2 {
+			t.Fatalf("expected one charged request, got %d credits", used)
+		}
+		return
+	}
+	t.Fatal("Muse job did not complete")
+}
+
+func TestMuseVideoPluginConfigurationRejectsRemoteDestinations(t *testing.T) {
+	t.Setenv("MUSE_VIDEO_PLUGIN_TOKEN", "test-worker-token-at-least-24-char")
+	for _, address := range []string{"http://example.com:8765", "http://127.0.0.1:8765/path", "http://localhost:8765", "http://127.0.0.1:8765?bad=1"} {
+		t.Setenv("MUSE_VIDEO_PLUGIN_URL", address)
+		if configuredMuseVideoPlugin() != nil {
+			t.Errorf("accepted invalid URL %q", address)
+		}
+	}
+}

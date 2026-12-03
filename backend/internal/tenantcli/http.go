@@ -21,14 +21,15 @@ type Executor func(context.Context, Job) (json.RawMessage, int64, string, error)
 var ErrTerminalUpstreamFailure = errors.New("upstream job failed")
 
 type API struct {
-	Store        *Store
-	Executor     Executor
-	MediaEnabled func(Model, string) bool
-	mu           sync.Mutex
-	workers      map[string]struct{}
-	rate         map[string][]time.Time
-	stopOnce     sync.Once
-	stopCh       chan struct{}
+	Store                  *Store
+	Executor               Executor
+	MediaEnabled           func(Model, string) bool
+	VideoReferencesEnabled func(Model) bool
+	mu                     sync.Mutex
+	workers                map[string]struct{}
+	rate                   map[string][]time.Time
+	stopOnce               sync.Once
+	stopCh                 chan struct{}
 }
 
 func NewAPI(store *Store, exec Executor) *API {
@@ -752,6 +753,10 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 		c.JSON(200, gin.H{"users": len(users), "keys": len(keys), "models": len(models), "queued": queued, "running": running, "mode": "native-cli"})
 	})
 }
+func (a *API) videoReferencesEnabled(model Model) bool {
+	return model.Kind == "video" && (a.VideoReferencesEnabled == nil || a.VideoReferencesEnabled(model))
+}
+
 func (a *API) ClientRoutes(g *gin.RouterGroup) {
 	g.Use(a.clientAudit(), a.clientAuth())
 	g.POST("/media", func(c *gin.Context) {
@@ -799,7 +804,7 @@ func (a *API) ClientRoutes(g *gin.RouterGroup) {
 			editReady := a.MediaEnabled != nil && a.MediaEnabled(m, "edit")
 			data = append(data, gin.H{"model": m.ID, "type": m.Kind,
 				"generate": m.Kind == "text" || m.Kind == "image" || mediaReady,
-				"edit":     editReady, "references": editReady || mediaReady && m.Kind == "video"})
+				"edit":     editReady, "references": editReady || mediaReady && a.videoReferencesEnabled(m)})
 		}
 		c.JSON(http.StatusOK, gin.H{"data": data})
 	})
@@ -835,7 +840,7 @@ func (a *API) ClientRoutes(g *gin.RouterGroup) {
 			}
 			editReady := a.MediaEnabled != nil && a.MediaEnabled(m, "edit")
 			data = append(data, gin.H{"id": m.ID, "object": "model", "type": m.Kind, "provider": m.Provider, "price_credits": m.PriceCredits, "pricing_unit": m.PricingUnit, "default": isDefault,
-				"tenant_generation_available": generationAvailable, "reference_upload_available": editReady || mediaReady && m.Kind == "video"})
+				"tenant_generation_available": generationAvailable, "reference_upload_available": editReady || mediaReady && a.videoReferencesEnabled(m)})
 		}
 		c.JSON(200, gin.H{"object": "list", "data": data})
 	})

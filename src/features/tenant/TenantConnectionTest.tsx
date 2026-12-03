@@ -8,7 +8,13 @@ import styles from './TenantConnectionTest.module.scss';
 type Check = { name: string; ok: boolean; milliseconds: number; info: string };
 type ProbeKind = 'text' | 'image' | 'video';
 const probeKinds: ProbeKind[] = ['text', 'image', 'video'];
-type Model = { id: string; provider: string; image_generation?: boolean; video_generation?: boolean };
+type Model = {
+  id: string;
+  provider: string;
+  image_generation?: boolean;
+  video_generation?: boolean;
+  tenant_video_generation?: boolean;
+};
 
 export function TenantConnectionTest() {
   const { t } = useTranslation();
@@ -24,7 +30,7 @@ export function TenantConnectionTest() {
   const availableModels = models.filter((item) => {
     if (kind === 'image') return item.image_generation;
     if (kind === 'video') return item.video_generation;
-    return !item.image_generation && !item.video_generation;
+    return !item.image_generation && !item.video_generation && !item.tenant_video_generation;
   });
 
   useEffect(() => {

@@ -37,6 +37,9 @@ func (s *Server) setupTenantClientRoutes() {
 		}
 		payload["model"] = job.Snapshot.UpstreamModel
 		payload["stream"] = false
+		if job.Kind == "video" && job.Snapshot.Provider == museVideoProvider && job.Snapshot.UpstreamModel == museVideoModel {
+			return executeTenantMuseVideo(ctx, configuredMuseVideoPlugin(), store, job, payload)
+		}
 		if err := tenantReferenceData(store, job, payload); err != nil {
 			return nil, 0, "", err
 		}
@@ -125,11 +128,15 @@ func (s *Server) setupTenantClientRoutes() {
 	}
 	a := tenantcli.NewAPI(store, executor)
 	a.MediaEnabled = func(m tenantcli.Model, action string) bool {
+		if m.Provider == museVideoProvider && m.UpstreamModel == museVideoModel {
+			return m.Kind == "video" && action == "generate" && m.PricingUnit == "request" && configuredMuseVideoPlugin() != nil
+		}
 		if m.Kind == "video" {
 			return action == "generate" && tenantVideoEndpointSupportsModel(m.Provider, m.UpstreamModel)
 		}
 		return m.Kind == "image" && action == "edit" && tenantImageEndpointSupportsModel(m.UpstreamModel)
 	}
+	a.VideoReferencesEnabled = func(m tenantcli.Model) bool { return m.Provider != museVideoProvider }
 	s.tenantAPI = a
 	clients := s.engine.Group("/v1/tenant")
 	a.ClientRoutes(clients)
@@ -197,6 +204,14 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			}
 		}
 		for i := range request.Models {
+			if request.Models[i].UpstreamModel == museVideoModel {
+				if request.Models[i].Kind != "video" || configuredMuseVideoPlugin() == nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "Model Muse Web cần plugin Muse Video đã cấu hình."})
+					return
+				}
+				request.Models[i].Provider = museVideoProvider
+				continue
+			}
 			provider, ok := providers[request.Models[i].UpstreamModel]
 			if !ok {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "Model không có trong danh mục CLI hiện tại: " + request.Models[i].UpstreamModel})
@@ -302,12 +317,16 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 		seen := map[string]bool{}
 		for _, item := range all {
 			id, _ := item["id"].(string)
-			if id == "" || seen[id] {
+			if id == "" || id == museVideoModel || seen[id] {
 				continue
 			}
 			seen[id] = true
 			provider, _ := item["owned_by"].(string)
 			items = append(items, gin.H{"id": id, "provider": provider, "image_generation": tenantImageEndpointSupportsModel(id), "video_generation": openai.SupportsVideoGeneration(id), "tenant_video_generation": tenantVideoEndpointSupportsModel(provider, id)})
+		}
+		if configuredMuseVideoPlugin() != nil {
+			items = append(items, gin.H{"id": museVideoModel, "provider": museVideoProvider,
+				"video_generation": false, "tenant_video_generation": true})
 		}
 		c.Header("Cache-Control", "no-store")
 		c.JSON(http.StatusOK, gin.H{"data": items, "note": "Chỉ danh mục có sẵn, chưa xác nhận khả năng tạo ảnh/video của từng model"})
