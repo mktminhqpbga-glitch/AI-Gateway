@@ -841,6 +841,23 @@
     "pay_as_you_go_enabled": "已啟用，封頂 {{cap}}",
     "pay_as_you_go_disabled": "未啟用"
   },
+  "muse_video_login": {
+    "title": "新增 Muse Video 帳號",
+    "caption": "Muse Web · 本機瀏覽器",
+    "checking": "正在檢查 Muse Video 服務…",
+    "idle": "在執行服務的電腦上登入 Muse Web 帳號。",
+    "queued": "登入已排隊，目前工作釋放瀏覽器設定後將開啟 Chromium。",
+    "opening": "正在服務所在電腦上開啟 Chromium…",
+    "open": "在 Chromium 完成登入，然後關閉視窗以儲存工作階段。",
+    "closed": "瀏覽器已關閉。現在可以嘗試生成 Muse 影片。",
+    "failed": "未能完成瀏覽器登入。請檢查服務所在電腦的桌面工作階段後重試。",
+    "unconfigured": "請先設定 Muse Video 服務。",
+    "unavailable": "服務無法使用或需要更新。",
+    "local_only": "請在執行 AI-Gateway 的電腦上開啟本機管理頁面以登入。",
+    "request_failed": "未能送出登入請求，請重試。",
+    "open_browser": "開啟 Muse Web 登入",
+    "setup": "服務設定指南"
+  },
   "vertex_import": {
     "title": "Vertex JSON 登入",
     "location_label": "目標區域",

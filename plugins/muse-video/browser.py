@@ -121,13 +121,17 @@ def launch(chromium, profile, executable, proxy, headless):
     return chromium.launch_persistent_context(str(profile), **options)
 
 
-def sign_in(profile, executable, proxy):
+def sign_in(profile, executable, proxy, window_opened=None):
     with sync_playwright() as playwright:
         context = launch(playwright.chromium, profile, executable, proxy, False)
         try:
             page = context.pages[0] if context.pages else context.new_page()
-            page.goto(SITE, wait_until="domcontentloaded")
-            input("Complete sign-in in Chromium, then press Enter here to save and close the profile. ")
+            page.goto(SITE, wait_until="domcontentloaded", timeout=30_000)
+            if window_opened is None:
+                input("Complete sign-in in Chromium, then press Enter here to save and close the profile. ")
+            else:
+                window_opened()
+                page.wait_for_event("close", timeout=10 * 60 * 1000)
         finally:
             context.close()
 

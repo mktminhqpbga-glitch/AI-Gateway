@@ -788,6 +788,23 @@
     "resets_label": "Đặt lại",
     "prepaid": "Trả trước"
   },
+  "muse_video_login": {
+    "title": "Thêm tài khoản Muse Video",
+    "caption": "Muse Web · Trình duyệt cục bộ",
+    "checking": "Đang kiểm tra worker Muse Video…",
+    "idle": "Đăng nhập bằng tài khoản Muse Web trên máy chạy worker.",
+    "queued": "Đang chờ đến lượt. Chromium sẽ mở sau khi tác vụ hiện tại trả lại hồ sơ.",
+    "opening": "Đang mở Chromium trên máy chạy worker…",
+    "open": "Đăng nhập trong Chromium, sau đó đóng cửa sổ để lưu phiên.",
+    "closed": "Cửa sổ đã đóng. Bạn có thể thử chạy tác vụ video Muse.",
+    "failed": "Không mở hoặc hoàn tất được đăng nhập. Kiểm tra phiên đồ họa của worker rồi thử lại.",
+    "unconfigured": "Hãy cấu hình worker Muse Video trước.",
+    "unavailable": "Worker chưa chạy hoặc cần cập nhật.",
+    "local_only": "Hãy mở trang quản trị cục bộ trên máy chạy AI-Gateway để đăng nhập.",
+    "request_failed": "Không gửi được yêu cầu đăng nhập. Hãy thử lại.",
+    "open_browser": "Mở đăng nhập Muse Web",
+    "setup": "Hướng dẫn cài worker"
+  },
   "vertex_import": {
     "title": "Đăng nhập Vertex bằng JSON",
     "location_label": "Khu vực",

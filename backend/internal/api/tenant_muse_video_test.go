@@ -163,3 +163,55 @@ func TestMuseVideoPluginConfigurationRejectsRemoteDestinations(t *testing.T) {
 		}
 	}
 }
+
+func TestMuseVideoLoginManagementRoute(t *testing.T) {
+	const token = "test-muse-worker-token-long"
+	var starts atomic.Int32
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token || r.URL.Path != "/login" {
+			t.Error("incorrect worker request scope")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.Method == http.MethodPost {
+			if starts.Add(1) == 1 {
+				w.WriteHeader(http.StatusAccepted)
+			} else {
+				w.WriteHeader(http.StatusConflict)
+			}
+			_, _ = fmt.Fprint(w, `{"state":"queued"}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"state":"open"}`)
+	}))
+	defer worker.Close()
+	t.Setenv("MANAGEMENT_PASSWORD", "muse-local-admin")
+	t.Setenv("MUSE_VIDEO_PLUGIN_URL", "")
+	t.Setenv("MUSE_VIDEO_PLUGIN_TOKEN", token)
+	server := newTestServer(t)
+
+	call := func(method, remote, key string, wantStatus int, wantState string) {
+		t.Helper()
+		req := httptest.NewRequest(method, "/v8/management/oauth/muse-video", nil)
+		req.RemoteAddr = remote
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		rec := httptest.NewRecorder()
+		server.engine.ServeHTTP(rec, req)
+		if rec.Code != wantStatus || (wantState != "" && !strings.Contains(rec.Body.String(), wantState)) {
+			t.Fatalf("%s %s: HTTP %d, expected %d (%s): %s", method, remote, rec.Code, wantStatus, wantState, rec.Body)
+		}
+	}
+	const local = "127.0.0.1:3456"
+	call(http.MethodGet, local, "muse-local-admin", http.StatusOK, "unconfigured")
+	t.Setenv("MUSE_VIDEO_PLUGIN_URL", worker.URL)
+	call(http.MethodPost, local, "", http.StatusUnauthorized, "")
+	call(http.MethodPost, "192.0.2.5:3456", "muse-local-admin", http.StatusForbidden, "")
+	call(http.MethodGet, local, "muse-local-admin", http.StatusOK, "open")
+	call(http.MethodPost, local, "muse-local-admin", http.StatusAccepted, "queued")
+	call(http.MethodPost, local, "muse-local-admin", http.StatusConflict, "queued")
+	if starts.Load() != 2 {
+		t.Fatal("login requests escaped the local management boundary")
+	}
+}

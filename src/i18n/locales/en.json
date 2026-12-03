@@ -843,6 +843,23 @@
     "pay_as_you_go_enabled": "Enabled, cap {{cap}}",
     "pay_as_you_go_disabled": "Disabled"
   },
+  "muse_video_login": {
+    "title": "Add Muse Video account",
+    "caption": "Muse Web · Local browser",
+    "checking": "Checking the Muse Video worker…",
+    "idle": "Use your Muse Web account to sign in on the machine running the worker.",
+    "queued": "Login is queued. Chromium will open when the current job releases the profile.",
+    "opening": "Opening Chromium on the worker machine…",
+    "open": "Complete sign-in in Chromium, then close its window to save the session.",
+    "closed": "The browser closed. You can now try a Muse video job.",
+    "failed": "Could not complete browser login. Check the worker desktop session and try again.",
+    "unconfigured": "Configure the Muse Video worker first.",
+    "unavailable": "The worker is unavailable or needs an update.",
+    "local_only": "Open the management panel locally on the AI-Gateway machine to start login.",
+    "request_failed": "Could not queue the login request. Please try again.",
+    "open_browser": "Open Muse Web login",
+    "setup": "Worker setup guide"
+  },
   "vertex_import": {
     "title": "Vertex JSON Login",
     "location_label": "Region",

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/json"
+	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/tenantcli"
 )
 
@@ -237,4 +239,47 @@ func (p *museVideoPlugin) download(ctx context.Context, store *tenantcli.Store, 
 		return tenantcli.Media{}, errors.New("Muse Video plugin did not return an MP4")
 	}
 	return store.PutMedia(job.UserID, job.KeyID, job.ID, video, tenantcli.MaxMediaFileSize)
+}
+
+// museVideoLogin only opens a window on the machine running the local worker.
+func museVideoLogin(c *gin.Context) {
+	host, _, err := net.SplitHostPort(c.Request.RemoteAddr)
+	if err != nil || !net.ParseIP(host).IsLoopback() {
+		c.JSON(http.StatusForbidden, gin.H{"state": "local_only"})
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	plugin := configuredMuseVideoPlugin()
+	if plugin == nil {
+		if c.Request.Method == http.MethodGet {
+			c.JSON(http.StatusOK, gin.H{"state": "unconfigured"})
+		} else {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"state": "unconfigured"})
+		}
+		return
+	}
+	defer plugin.http.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	defer cancel()
+	response, err := plugin.request(ctx, c.Request.Method, "/login", nil)
+	if err == nil {
+		defer response.Body.Close()
+		if response.StatusCode == http.StatusOK || response.StatusCode == http.StatusAccepted || response.StatusCode == http.StatusConflict {
+			var status struct {
+				State string `json:"state"`
+			}
+			if json.NewDecoder(io.LimitReader(response.Body, 2048)).Decode(&status) == nil {
+				switch status.State {
+				case "idle", "queued", "opening", "open", "closed", "failed":
+					c.JSON(response.StatusCode, status)
+					return
+				}
+			}
+		}
+	}
+	if c.Request.Method == http.MethodGet {
+		c.JSON(http.StatusOK, gin.H{"state": "unavailable"})
+	} else {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"state": "unavailable"})
+	}
 }

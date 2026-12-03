@@ -841,6 +841,23 @@
     "pay_as_you_go_enabled": "已启用，封顶 {{cap}}",
     "pay_as_you_go_disabled": "未启用"
   },
+  "muse_video_login": {
+    "title": "添加 Muse Video 账号",
+    "caption": "Muse Web · 本地浏览器",
+    "checking": "正在检查 Muse Video 服务…",
+    "idle": "在运行服务的电脑上登录 Muse Web 账号。",
+    "queued": "登录已排队，当前任务释放浏览器配置后将打开 Chromium。",
+    "opening": "正在服务所在电脑上打开 Chromium…",
+    "open": "在 Chromium 中完成登录，然后关闭窗口以保存会话。",
+    "closed": "浏览器已关闭。现在可以尝试生成 Muse 视频。",
+    "failed": "未能完成浏览器登录。请检查服务所在电脑的桌面会话后重试。",
+    "unconfigured": "请先配置 Muse Video 服务。",
+    "unavailable": "服务不可用或需要更新。",
+    "local_only": "请在运行 AI-Gateway 的电脑上打开本地管理页面以登录。",
+    "request_failed": "未能提交登录请求，请重试。",
+    "open_browser": "打开 Muse Web 登录",
+    "setup": "服务配置指南"
+  },
   "vertex_import": {
     "title": "Vertex JSON 登录",
     "location_label": "目标区域",

@@ -843,6 +843,23 @@
     "pay_as_you_go_enabled": "활성화됨, 한도 {{cap}}",
     "pay_as_you_go_disabled": "비활성화됨"
   },
+  "muse_video_login": {
+    "title": "Muse Video 계정 추가",
+    "caption": "Muse Web · 로컬 브라우저",
+    "checking": "Muse Video 작업자를 확인하는 중…",
+    "idle": "작업자가 실행되는 컴퓨터에서 Muse Web에 로그인하세요.",
+    "queued": "로그인이 대기 중입니다. 현재 작업을 마치면 Chromium이 열립니다.",
+    "opening": "작업자 컴퓨터에서 Chromium을 여는 중…",
+    "open": "Chromium에서 로그인한 뒤 창을 닫아 세션을 저장하세요.",
+    "closed": "브라우저가 닫혔습니다. 이제 Muse 영상 생성을 시도할 수 있습니다.",
+    "failed": "로그인을 완료하지 못했습니다. 작업자의 데스크톱 세션을 확인한 후 다시 시도하세요.",
+    "unconfigured": "먼저 Muse Video 작업자를 설정하세요.",
+    "unavailable": "작업자를 사용할 수 없거나 업데이트가 필요합니다.",
+    "local_only": "로그인하려면 AI-Gateway 컴퓨터에서 관리 패널을 여세요.",
+    "request_failed": "로그인 요청을 보내지 못했습니다. 다시 시도하세요.",
+    "open_browser": "Muse Web 로그인 열기",
+    "setup": "작업자 설정 안내"
+  },
   "vertex_import": {
     "title": "Vertex JSON 로그인",
     "location_label": "리전",

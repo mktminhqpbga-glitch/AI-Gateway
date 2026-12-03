@@ -22,6 +22,10 @@ Set `MUSE_VIDEO_PLUGIN_URL=http://127.0.0.1:8765` in the AI-Gateway process, the
 
 For a configured network proxy, set `MUSE_VIDEO_BROWSER_PROXY` to the Chromium proxy server address. Optional authentication is read from `MUSE_VIDEO_PROXY_USER` and `MUSE_VIDEO_PROXY_PASSWORD`. Use the same configuration for sign-in and background runs. Keep the profile and worker state outside the repository.
 
+## Sign in from AI-Gateway
+
+With the worker running on a machine with a desktop session, open the management panel locally and go to **OAuth → Add Muse Video account → Open Muse Web login**. A Chromium window opens on the machine that runs the worker. Sign in and close that window to save the profile. If a video is in progress, the login window opens after that job releases the profile. The terminal `--login` flow above also works when the worker is stopped.
+
 ## Behavior
 
 The worker accepts text-to-video and up to seven PNG, JPEG or WebP reference images per request, with a combined limit of 20 MB. Upload images using `POST /v1/tenant/media` with the customer key. Pass the resulting IDs in the order you want, for example `"references": ["<first-media-id>", "<second-media-id>"]`. The worker waits for each image to appear in the composer before uploading the next one. In the prompt, `[image1]` is the first attachment, `[image2]` is the second, and so on. If the prompt does not say otherwise, the worker asks Muse to use the first image as the opening frame. Duration, ratio and resolution are included in the prompt as preferences. Muse controls the delivered dimensions and duration. The worker saves the new MP4 in its state directory and AI-Gateway copies it into its scoped media store. The worker state contains prompts, uploaded references and output files, so use a private directory and apply your local retention policy.

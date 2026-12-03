@@ -12,7 +12,7 @@ from urllib.request import Request, urlopen
 from playwright.sync_api import sync_playwright
 
 from browser import SITE, create_video, launch
-from worker import Jobs, ThreadingHTTPServer, worker_http_handler
+from worker import BrowserLogin, Jobs, ThreadingHTTPServer, worker_http_handler
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6ioAAAAASUVORK5CYII=")
 REFERENCE = "data:image/png;base64," + base64.b64encode(PNG).decode()
@@ -79,6 +79,49 @@ class WorkerTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 thread.join()
+
+    def test_worker_login_requires_token_and_queues_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            jobs = Jobs(Path(directory))
+            login = BrowserLogin(jobs.changed)
+            token = "test-muse-worker-token-long"
+            server = ThreadingHTTPServer(("127.0.0.1", 0), worker_http_handler(jobs, token, login))
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                url = f"http://127.0.0.1:{server.server_port}/login"
+                with self.assertRaises(HTTPError) as missing:
+                    urlopen(Request(url, method="POST"), timeout=2)
+                self.assertEqual(missing.exception.code, 401)
+                headers = {"Authorization": "Bearer " + token}
+                with urlopen(Request(url, method="POST", headers=headers), timeout=2) as res:
+                    self.assertEqual(res.status, 202)
+                    self.assertEqual(json.load(res)["state"], "queued")
+                with self.assertRaises(HTTPError) as conflict:
+                    urlopen(Request(url, method="POST", headers=headers), timeout=2)
+                self.assertEqual(conflict.exception.code, 409)
+
+                def open_window(opened):
+                    self.assertEqual(login.status(), "opening")
+                    opened()
+                    self.assertEqual(login.status(), "open")
+                    self.assertFalse(login.queue())
+
+                self.assertTrue(login.run_pending(open_window))
+                self.assertFalse(login.run_pending(open_window))
+                with urlopen(Request(url, headers=headers), timeout=2) as res:
+                    self.assertEqual(json.load(res)["state"], "closed")
+                self.assertTrue(login.queue())
+                self.assertTrue(login.run_pending(lambda _: self.raise_login_error()))
+                self.assertEqual(login.status(), "failed")
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join()
+
+    @staticmethod
+    def raise_login_error():
+        raise RuntimeError("Chromium unavailable")
 
     def test_worker_keeps_jobs_created_before_reference_support(self):
         with tempfile.TemporaryDirectory() as directory:

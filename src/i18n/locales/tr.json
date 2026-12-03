@@ -843,6 +843,23 @@
     "pay_as_you_go_enabled": "Etkin, Tavan {{cap}}",
     "pay_as_you_go_disabled": "Devre Dışı"
   },
+  "muse_video_login": {
+    "title": "Muse Video hesabı ekle",
+    "caption": "Muse Web · Yerel tarayıcı",
+    "checking": "Muse Video hizmeti denetleniyor…",
+    "idle": "Hizmetin çalıştığı bilgisayarda Muse Web hesabınızla oturum açın.",
+    "queued": "Oturum açma sırada. Mevcut iş bitince Chromium açılacak.",
+    "opening": "Hizmetin bilgisayarında Chromium açılıyor…",
+    "open": "Chromium’da oturum açın, ardından oturumu kaydetmek için pencereyi kapatın.",
+    "closed": "Tarayıcı kapandı. Şimdi Muse video oluşturmayı deneyebilirsiniz.",
+    "failed": "Oturum açılamadı. Hizmetin masaüstü oturumunu kontrol edip tekrar deneyin.",
+    "unconfigured": "Önce Muse Video hizmetini yapılandırın.",
+    "unavailable": "Hizmete ulaşılamıyor veya güncelleme gerekiyor.",
+    "local_only": "Oturum açmak için AI-Gateway bilgisayarında yönetim panelini açın.",
+    "request_failed": "Oturum açma isteği gönderilemedi. Tekrar deneyin.",
+    "open_browser": "Muse Web girişini aç",
+    "setup": "Hizmet kurulum kılavuzu"
+  },
   "vertex_import": {
     "title": "Vertex JSON Girişi",
     "location_label": "Bölge",

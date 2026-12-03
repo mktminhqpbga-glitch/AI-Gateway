@@ -122,7 +122,43 @@ class Jobs:
 
 
 
-def worker_http_handler(jobs, token):
+class BrowserLogin:
+    def __init__(self, changed):
+        self.changed = changed
+        self.lock = threading.Lock()
+        self.state = "idle"
+
+    def status(self):
+        with self.lock:
+            return self.state
+
+    def queue(self):
+        with self.lock:
+            if self.state in ("queued", "opening", "open"):
+                return False
+            self.state = "queued"
+        self.changed.set()
+        return True
+
+    def set_state(self, state):
+        with self.lock:
+            self.state = state
+
+    def run_pending(self, sign_in_to_profile):
+        with self.lock:
+            if self.state != "queued":
+                return False
+            self.state = "opening"
+        try:
+            sign_in_to_profile(lambda: self.set_state("open"))
+        except Exception:
+            self.set_state("failed")
+        else:
+            self.set_state("closed")
+        return True
+
+
+def worker_http_handler(jobs, token, login=None):
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
             self.request.settimeout(15)
@@ -150,6 +186,10 @@ def worker_http_handler(jobs, token):
         def do_POST(self):
             if not self.authorized():
                 return
+            if self.path == "/login" and login is not None:
+                status = 202 if login.queue() else 409
+                self.reply_json(status, state=login.status())
+                return
             parts = self.path.split("/")
             if len(parts) != 3 or parts[1] != "jobs" or not JOB_ID.fullmatch(parts[2]):
                 self.reply_json(404, error="not found")
@@ -175,6 +215,9 @@ def worker_http_handler(jobs, token):
 
         def do_GET(self):
             if not self.authorized():
+                return
+            if self.path == "/login" and login is not None:
+                self.reply_json(200, state=login.status())
                 return
             if self.path == "/healthz":
                 self.reply_json(200, status="ok")
@@ -237,7 +280,8 @@ def main():
         if len(token) < 24:
             parser.error("MUSE_VIDEO_PLUGIN_TOKEN must contain at least 24 characters")
         jobs = Jobs(args.state)
-        http = ThreadingHTTPServer(("127.0.0.1", args.port), worker_http_handler(jobs, token))
+        login = BrowserLogin(jobs.changed)
+        http = ThreadingHTTPServer(("127.0.0.1", args.port), worker_http_handler(jobs, token, login))
         http.timeout = 0.5
         thread = threading.Thread(target=http.serve_forever, daemon=True)
         thread.start()
@@ -245,9 +289,14 @@ def main():
         def run(prompt, references, destination, before_submit):
             run_video(profile, args.chromium, proxy, prompt, destination, before_submit, 8 * 60 * 1000, references)
 
+        def sign_in_to_profile(window_opened):
+            sign_in(profile, args.chromium, proxy, window_opened)
+
         try:
             while True:
                 jobs.changed.clear()
+                if login.run_pending(sign_in_to_profile):
+                    continue
                 if row := jobs.claim():
                     jobs.execute(*row, run)
                 else:
