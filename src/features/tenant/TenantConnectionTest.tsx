@@ -66,12 +66,23 @@ export function TenantConnectionTest() {
     };
     if (probeAI) {
       await perform(t('tenant_tools.ai_test'), async () => {
-        const result = await client.post<{ ok: boolean; status: number; duration_ms: number }>(
+        const result = await client.post<{ ok: boolean; status: number; duration_ms: number; provider?: string; stage?: string; reason?: string }>(
           '/server/connection-test',
           { model },
           { timeout: 50000 }
         );
-        if (!result.ok) throw new Error(t('tenant_tools.ai_failed', { status: result.status }));
+        if (!result.ok) {
+          const cause = result.reason === 'upstream_timeout'
+            ? t('tenant_tools.ai_timeout', { defaultValue: 'Timed out waiting for the AI/provider route.' })
+            : result.reason === 'provider_auth_rejected'
+              ? t('tenant_tools.ai_auth_rejected', { defaultValue: 'The provider rejected authentication.' })
+              : result.reason === 'provider_rate_limited'
+                ? t('tenant_tools.ai_rate_limited', { defaultValue: 'The provider rate limited the request.' })
+                : result.reason === 'invalid_ai_response'
+                  ? t('tenant_tools.ai_invalid_response', { defaultValue: 'The provider returned no valid AI content.' })
+                  : t('tenant_tools.ai_upstream_failed', { defaultValue: 'The AI/provider route failed.' });
+          throw new Error(`${t('tenant_tools.ai_failed', { status: result.status })} ${cause} · ${model} · ${result.provider || 'unknown'} · ${result.stage || 'chat_completions'}`);
+        }
         return t('tenant_tools.ai_ok', { model, ms: result.duration_ms });
       });
     } else {

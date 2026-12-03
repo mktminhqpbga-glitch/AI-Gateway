@@ -69,6 +69,7 @@ const sidebarIcons: Record<string, ReactNode> = {
   oauth: <IconSidebarOauth size={18} />,
   tenant: <IconSidebarProviders size={18} />,
   warehouse: <IconInbox size={18} />,
+  connectionTest: <IconSidebarRouting size={18} />,
   quota: <IconSidebarQuota size={18} />,
   routing: <IconSidebarRouting size={18} />,
   plugins: <IconSidebarPlugins size={18} />,
@@ -681,6 +682,11 @@ export function MainLayout() {
           path: '/tasks',
           labelKey: 'tenant_ui.warehouse',
           icon: sidebarIcons.warehouse,
+        },
+        {
+          path: '/connection-test',
+          labelKey: 'tenant_ui.test',
+          icon: sidebarIcons.connectionTest,
         },
         {
           path: '/quota',

@@ -15,7 +15,8 @@ import (
 
 type connectionProbeExecutor struct {
 	codexSearchCaptureExecutor
-	calls int
+	calls   int
+	payload []byte
 }
 
 func (e *connectionProbeExecutor) Execute(_ context.Context, _ *auth.Auth, req coreexecutor.Request, _ coreexecutor.Options) (coreexecutor.Response, error) {
@@ -26,6 +27,9 @@ func (e *connectionProbeExecutor) Execute(_ context.Context, _ *auth.Auth, req c
 	}
 	if err := json.Unmarshal(req.Payload, &body); err != nil {
 		return coreexecutor.Response{}, err
+	}
+	if e.payload != nil {
+		return coreexecutor.Response{Payload: e.payload}, nil
 	}
 	return coreexecutor.Response{Payload: []byte(`{"choices":[{"message":{"role":"assistant","content":"OK"}}]}`)}, nil
 }
@@ -65,13 +69,24 @@ func TestManagementConnectionProbeRequiresAuthAndUsesModelRouting(t *testing.T) 
 	}
 	rec := call("test-management-key", "probe-text-model")
 	var result struct {
-		OK     bool `json:"ok"`
-		Status int  `json:"status"`
+		OK       bool   `json:"ok"`
+		Status   int    `json:"status"`
+		Stage    string `json:"stage"`
+		Provider string `json:"provider"`
+		Reason   string `json:"reason"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if rec.Code != 200 || !result.OK || result.Status != 200 || executor.calls != 1 {
+	if rec.Code != 200 || !result.OK || result.Status != 200 || result.Stage != "chat_completions" || result.Reason != "" || executor.calls != 1 {
 		t.Fatalf("probe failed HTTP %d: %s", rec.Code, rec.Body.String())
+	}
+	executor.payload = []byte(`{"choices":[]}`)
+	rec = call("test-management-key", "probe-text-model")
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != 200 || result.OK || result.Reason == "" || result.Stage != "chat_completions" {
+		t.Fatalf("failed probe lacks diagnosis HTTP %d: %s", rec.Code, rec.Body.String())
 	}
 }

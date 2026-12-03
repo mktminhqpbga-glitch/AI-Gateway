@@ -6,6 +6,7 @@ import { AuthFilesOAuthExcludedEditPage } from '@/pages/AuthFilesOAuthExcludedEd
 import { AuthFilesOAuthModelAliasEditPage } from '@/pages/AuthFilesOAuthModelAliasEditPage';
 import { OAuthPage } from '@/features/oauth/OAuthPage';
 import { TaskWarehousePage } from '@/features/tenant/TaskWarehousePage';
+import { ConnectionTestPage } from '@/features/tenant/ConnectionTestPage';
 import { TenantPage } from '@/features/tenant/TenantPage';
 import { QuotaPage } from '@/features/quota/QuotaPage';
 import { RoutingPage } from '@/features/routing/RoutingPage';
@@ -34,6 +35,7 @@ const createMainRoutes = (supportsPlugin: boolean) => [
   { path: '/quota', element: <QuotaPage /> },
   { path: '/tenants', element: <TenantPage /> },
   { path: '/tasks', element: <TaskWarehousePage /> },
+  { path: '/connection-test', element: <ConnectionTestPage /> },
   ...(supportsPlugin
     ? [
         { path: '/plugin-pages/:pluginId/:menuIndex', element: <PluginResourcePage /> },

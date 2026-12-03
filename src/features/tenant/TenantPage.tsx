@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { tenantRequest } from './tenantApi';
 import { KeyPermissionPanel } from './KeyPermissionPanel';
 import { TenantTelemetryPanel } from './TenantTelemetryPanel';
-import { TenantConnectionTest } from './TenantConnectionTest';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { TenantAccountsPanel } from './TenantAccountsPanel';
@@ -28,7 +27,7 @@ const labels:Record<string,string>={text:'Văn bản',image:'Hình ảnh',video:
 
 const navigation = [
  {label:'customers_group',items:[['users','customers'],['advanced','keys'],['grants','permissions']]},
- {label:'operation_group',items:[['overview','overview'],['quota','quota'],['logs','logs'],['test','test']]},
+ {label:'operation_group',items:[['overview','overview'],['quota','quota'],['logs','logs']]},
  {label:'configuration_group',items:[['models','models'],['sources','sources'],['plugins','plugins'],['docs','docs'],['settings','settings']]},
 ] as const;
 export function TenantPage(){
@@ -88,6 +87,7 @@ export function TenantPage(){
  const warningJobs=taskSummary?.unknown??'—';
  const activeUsers=users.filter(u=>u.status==='active').length;
  if(requestedSection==='jobs')return <Navigate to="/tasks" replace/>;
+ if(requestedSection==='test')return <Navigate to="/connection-test" replace/>;
  if(connection!=='connected')return <div className={styles.page}><h1>{t('tenant_ui.customers_title')}</h1><p>Hãy kết nối với CLIProxyAPI bằng khóa quản trị trong phần Đăng nhập trước.</p></div>;
  return <div className={styles.page}>
   <header className={styles.heading}><div><h1>{t('tenant_ui.customers_title')}</h1><p>{t('tenant_ui.customers_description')}</p></div><div className={styles.headerActions}><button className="btn btn-secondary" disabled={busy} onClick={()=>void perform(load,'Đã làm mới')}>Làm mới</button><button className="btn btn-primary" onClick={()=>{setSection('users');setCreateSignal(n=>n+1);}}>+ {t('tenant_ui.create_customer')}</button></div></header>
@@ -116,7 +116,6 @@ export function TenantPage(){
      <section className={styles.panel}><h2>Thiết lập nhanh</h2><p className={styles.muted}>Tạo khách hàng, cấp khóa riêng, chọn model được phép sử dụng và đặt giá theo từng khách hàng.</p><div className={styles.quickActions}><button className="btn btn-secondary" onClick={()=>{setSection('users');setCreateSignal(n=>n+1);}}>Tạo khách hàng</button><button className="btn btn-secondary" onClick={()=>setSection('models')}>Quản lý model</button><button className="btn btn-secondary" onClick={()=>setSection('grants')}>Phân quyền</button><button className="btn btn-secondary" onClick={()=>{navigate('/tasks');}}>Mở kho tác vụ</button></div></section>
      <section className={`${styles.panel} ${styles.wide}`}><div className={styles.sectionHeading}><h2>Khách hàng gần đây</h2><button className="btn btn-secondary" onClick={()=>setSection('users')}>Xem danh sách</button></div><div className={styles.scroll}><table><thead><tr><th>Khách hàng</th><th>Trạng thái</th><th>API Key</th><th>Quota tháng</th></tr></thead><tbody>{users.slice(-6).reverse().map(u=><tr key={u.id}><td><strong>{u.name}</strong><small>{u.id}</small></td><td>{u.status==='active'?'Hoạt động':u.status==='deleted'?'Đã xóa':'Đã khóa'}</td><td>{keys.filter(k=>k.user_id===u.id&&k.status==='active').length}</td><td>{u.monthly_limit===0?'Không giới hạn':u.monthly_limit}</td></tr>)}{users.length===0&&<tr><td colSpan={4}>Chưa có khách hàng. Hãy tạo khách hàng đầu tiên để bắt đầu cung cấp API.</td></tr>}</tbody></table></div></section>
    </div></>}
-   {section==='test'&&<TenantConnectionTest/>}
    {section==='quota'&&<TenantTelemetryPanel mode="quota" customerNames={Object.fromEntries(users.map(u=>[u.id,u.name]))}/>}
    {section==='logs'&&<TenantTelemetryPanel mode="logs" customerNames={Object.fromEntries(users.map(u=>[u.id,u.name]))}/>}
    {(section==='sources'||section==='docs'||section==='settings')&&<TenantInformationPanel mode={section as 'sources'|'docs'|'settings'} openModels={()=>setSection('models')}/>}
