@@ -136,7 +136,6 @@ func (s *Server) setupTenantClientRoutes() {
 		}
 		return m.Kind == "image" && action == "edit" && tenantImageEndpointSupportsModel(m.UpstreamModel)
 	}
-	a.VideoReferencesEnabled = func(m tenantcli.Model) bool { return m.Provider != museVideoProvider }
 	s.tenantAPI = a
 	clients := s.engine.Group("/v1/tenant")
 	a.ClientRoutes(clients)

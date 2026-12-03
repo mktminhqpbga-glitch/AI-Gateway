@@ -1,6 +1,8 @@
-"""Loopback worker for AI-Gateway Muse Web text-to-video jobs."""
+"""Loopback worker for AI-Gateway Muse Web video jobs."""
 
 import argparse
+import base64
+import binascii
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hmac
@@ -12,10 +14,38 @@ import shutil
 import sqlite3
 import threading
 
-from browser import run_video, sign_in
+from browser import IMAGE_EXTENSIONS, run_video, sign_in
 
 JOB_ID = re.compile(r"^[0-9a-f]{32}$")
-MAX_REQUEST = 65_536
+MAX_REFERENCE_BYTES = 20_000_000
+MAX_REQUEST = 27_000_000
+
+
+def decode_references(references):
+    if references is None:
+        return []
+    if not isinstance(references, list) or len(references) > 7:
+        raise ValueError("invalid reference list")
+    decoded = []
+    total = 0
+    for raw in references:
+        if not isinstance(raw, str):
+            raise ValueError("invalid reference")
+        prefix, marker, encoded = raw.partition(";base64,")
+        mime = prefix.removeprefix("data:")
+        if not marker or not prefix.startswith("data:") or mime not in IMAGE_EXTENSIONS:
+            raise ValueError("invalid reference image format")
+        data = base64.b64decode(encoded, validate=True)
+        valid = {
+            "image/png": data.startswith(b"\x89PNG\r\n\x1a\n"),
+            "image/jpeg": data.startswith(b"\xff\xd8\xff"),
+            "image/webp": data.startswith(b"RIFF") and data[8:12] == b"WEBP",
+        }
+        total += len(data)
+        if not valid[mime] or total > MAX_REFERENCE_BYTES:
+            raise ValueError("invalid or oversized reference image")
+        decoded.append((mime, data))
+    return decoded
 
 
 class Jobs:
@@ -26,7 +56,9 @@ class Jobs:
         self.changed = threading.Event()
         with self.connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS jobs
-                       (id TEXT PRIMARY KEY, prompt TEXT NOT NULL, state TEXT NOT NULL)""")
+                       (id TEXT PRIMARY KEY, prompt TEXT NOT NULL, state TEXT NOT NULL, refs TEXT NOT NULL DEFAULT '[]')""")
+            if not any(column[1] == "refs" for column in db.execute("PRAGMA table_info(jobs)")):
+                db.execute("ALTER TABLE jobs ADD COLUMN refs TEXT NOT NULL DEFAULT '[]'")
             # A restarted process cannot prove whether an interrupted click was accepted.
             interrupted = db.execute("SELECT id FROM jobs WHERE state = 'submitting'").fetchall()
             for (job_id,) in interrupted:
@@ -43,11 +75,12 @@ class Jobs:
         finally:
             db.close()
 
-    def create(self, job_id, prompt):
+    def create(self, job_id, prompt, references=None):
+        refs = json.dumps(references or [], separators=(",", ":"))
         with self.connect() as db:
-            db.execute("INSERT OR IGNORE INTO jobs VALUES (?, ?, 'queued')", (job_id, prompt))
-            old, state = db.execute("SELECT prompt, state FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        if old != prompt:
+            db.execute("INSERT OR IGNORE INTO jobs (id, prompt, state, refs) VALUES (?, ?, 'queued', ?)", (job_id, prompt, refs))
+            old_prompt, old_refs, state = db.execute("SELECT prompt, refs, state FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if old_prompt != prompt or old_refs != refs:
             return None
         self.changed.set()
         return state
@@ -64,12 +97,12 @@ class Jobs:
     def claim(self):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT id, prompt FROM jobs WHERE state = 'queued' ORDER BY rowid LIMIT 1").fetchone()
+            row = db.execute("SELECT id, prompt, refs FROM jobs WHERE state = 'queued' ORDER BY rowid LIMIT 1").fetchone()
             if row:
                 db.execute("UPDATE jobs SET state = 'preparing' WHERE id = ?", (row[0],))
         return row
 
-    def execute(self, job_id, prompt, run):
+    def execute(self, job_id, prompt, refs, run):
         submitted = False
 
         def before_submit():
@@ -78,7 +111,7 @@ class Jobs:
             submitted = True
 
         try:
-            run(prompt, self.video_path(job_id), before_submit)
+            run(prompt, decode_references(json.loads(refs)), self.video_path(job_id), before_submit)
         except Exception:
             self.update(job_id, "unknown" if submitted else "failed")
         else:
@@ -129,10 +162,12 @@ def worker_http_handler(jobs, token):
                 prompt = params["prompt"]
                 if not isinstance(prompt, str) or not prompt.strip():
                     raise ValueError("invalid prompt")
-            except (KeyError, TypeError, ValueError):
+                refs = params.get("references")
+                decode_references(refs)
+            except (KeyError, TypeError, ValueError, binascii.Error):
                 self.reply_json(400, error="invalid job")
                 return
-            state = jobs.create(parts[2], prompt)
+            state = jobs.create(parts[2], prompt, refs)
             if state is None:
                 self.reply_json(409, error="job already exists with different input")
                 return
@@ -207,8 +242,8 @@ def main():
         thread = threading.Thread(target=http.serve_forever, daemon=True)
         thread.start()
 
-        def run(prompt, destination, before_submit):
-            run_video(profile, args.chromium, proxy, prompt, destination, before_submit, 8 * 60 * 1000)
+        def run(prompt, references, destination, before_submit):
+            run_video(profile, args.chromium, proxy, prompt, destination, before_submit, 8 * 60 * 1000, references)
 
         try:
             while True:

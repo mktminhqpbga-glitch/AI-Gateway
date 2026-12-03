@@ -2,6 +2,8 @@
 
 import base64
 from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
 
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
@@ -30,6 +32,50 @@ SEND = """composer => {
   }
   return null;
 }"""
+# Mac2API uploads one file at a time, waiting for each composer preview.
+COMPOSER_ROOTS = """
+  const composer = (""" + COMPOSER + """)();
+  if (!composer) return [];
+  const form = composer.closest("form");
+  if (form) return [form];
+  const roots = [];
+  for (let el = composer.parentElement; el && el !== document.body && roots.length < 4; el = el.parentElement) {
+    roots.push(el);
+  }
+  return roots;
+"""
+FILE_INPUT = """() => {
+  const roots = (() => {""" + COMPOSER_ROOTS + """})();
+  for (const root of roots) {
+    const input = root.querySelector('input[type="file"]:not([disabled])');
+    if (input) return input;
+  }
+  return null;
+}"""
+ATTACHMENTS = """(readyOnly) => {
+  const roots = (() => {""" + COMPOSER_ROOTS + r"""})();
+  const messages = 'div[class*="chat-user-bubble"],div[class*="group/msg"],div[class*="hatch-chat-groupable-bubble"]';
+  const cardSelector = '[data-testid^="hatch-composer-attachment"],[data-testid*="attachment-preview"]';
+  const removeLabel = /^(?:remove (?:attachment|image|file)|xóa (?:tệp đính kèm|ảnh)|移除附件|删除附件|移除圖片|移除圖片附件)/iu;
+  const uploading = '[aria-busy=true],[data-uploading=true]';
+  for (const root of roots) {
+    const buttons = [...root.querySelectorAll('button[aria-label],button[title]')].filter(el =>
+      !el.closest(messages) && removeLabel.test(el.getAttribute('aria-label') || el.title || ''));
+    const previews = [...root.querySelectorAll('img')].filter(el => {
+      if (el.closest(messages) || !el.getClientRects().length) return false;
+      return el.closest(cardSelector) || /^(blob:|data:image\/)/i.test(el.currentSrc || el.src);
+    });
+    if (buttons.length || previews.length) {
+      const isReady = el => !el.closest(uploading);
+      const readyPreviews = readyOnly ? previews.filter(el => isReady(el) && el.complete && el.naturalWidth > 0) : previews;
+      const previewCount = new Set(readyPreviews.map(el => el.closest(cardSelector) || el)).size;
+      if (previews.length) return previewCount;
+      return readyOnly ? buttons.filter(isReady).length : buttons.length;
+    }
+  }
+  return 0;
+}"""
+IMAGE_EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
 VIDEO_SOURCES = """() => [...document.querySelectorAll(
   '[data-testid^="hatch-chat-attachment-presentation-"] video, video[data-testid^="hatch-chat-attachment-presentation-"], div[class*="hatch-agent-bubble-bg"] video'
 )].filter(el => !el.closest('form,div[class*="chat-user-bubble"],div[class*="group/msg"]'))
@@ -86,17 +132,51 @@ def sign_in(profile, executable, proxy):
             context.close()
 
 
-def create_video(page, prompt, destination: Path, before_submit, timeout_ms):
+def attach_images(page, references, directory):
+    initial = page.evaluate(ATTACHMENTS, False)
+    if initial:
+        raise RuntimeError("Muse composer has attachments from an earlier request")
+    deadline = time.monotonic() + 45
+    for number, (mime, data) in enumerate(references, 1):
+        path = directory / f"reference_{number}{IMAGE_EXTENSIONS[mime]}"
+        path.write_bytes(data)
+        remaining = max(1, int((deadline - time.monotonic()) * 1000))
+        input_element = page.wait_for_function(FILE_INPUT, timeout=remaining).as_element()
+        if input_element is None:
+            raise RuntimeError("Muse file input unavailable")
+        input_element.set_input_files(path, timeout=remaining)
+        remaining = max(1, int((deadline - time.monotonic()) * 1000))
+        page.wait_for_function(
+            f"number => ({ATTACHMENTS})(true) === number && ({ATTACHMENTS})(false) === number",
+            arg=number, timeout=remaining,
+        )
+
+
+def create_video(page, prompt, destination: Path, before_submit, timeout_ms, references=()):
+    with TemporaryDirectory(prefix="references-", dir=destination.parent) as directory:
+        submit_video(page, prompt, destination, before_submit, timeout_ms, references, Path(directory))
+
+
+def submit_video(page, prompt, destination, before_submit, timeout_ms, references, directory):
     page.goto(SITE, wait_until="domcontentloaded", timeout=30_000)
     composer = page.wait_for_function(COMPOSER, timeout=30_000).as_element()
     if composer is None:
         raise RuntimeError("Muse composer not ready")
+    if references:
+        attach_images(page, references, directory)
+        composer = page.wait_for_function(COMPOSER, timeout=10_000).as_element()
+        if composer is None:
+            raise RuntimeError("Muse composer not ready after upload")
+    elif page.evaluate(ATTACHMENTS, False):
+        raise RuntimeError("Muse composer has attachments from an earlier request")
     composer.fill(prompt)
     send = page.wait_for_function(SEND, arg=composer, timeout=10_000).as_element()
     if send is None:
         raise RuntimeError("Muse Send unavailable")
 
     previous = page.evaluate(VIDEO_SOURCES)
+    if page.evaluate(ATTACHMENTS, True) != len(references) or page.evaluate(ATTACHMENTS, False) != len(references):
+        raise RuntimeError("Muse attachments changed before submission")
     before_submit()
     send.click(timeout=10_000)
     source = page.wait_for_function(
@@ -133,11 +213,11 @@ def create_video(page, prompt, destination: Path, before_submit, timeout_ms):
         temporary.unlink(missing_ok=True)
 
 
-def run_video(profile, executable, proxy, prompt, destination, before_submit, timeout_ms):
+def run_video(profile, executable, proxy, prompt, destination, before_submit, timeout_ms, references=()):
     with sync_playwright() as playwright:
         context = launch(playwright.chromium, profile, executable, proxy, True)
         try:
             page = context.pages[0] if context.pages else context.new_page()
-            create_video(page, prompt, destination, before_submit, timeout_ms)
+            create_video(page, prompt, destination, before_submit, timeout_ms, references)
         finally:
             context.close()

@@ -119,13 +119,22 @@ func museVideoPrompt(payload map[string]any) (string, error) {
 	}
 	for key := range payload {
 		switch key {
-		case "model", "stream", "prompt", "seconds", "aspect_ratio", "resolution":
+		case "model", "stream", "prompt", "seconds", "aspect_ratio", "resolution", "reference_images":
 		default:
-			return "", errors.New("Muse Video currently supports text input only")
+			return "", errors.New("Muse Video supports a text prompt and uploaded image references")
 		}
 	}
 	if len(options) != 0 {
 		prompt = "Requested video settings: " + strings.Join(options, ", ") + ".\n\n" + prompt
+	}
+	if refs, _ := payload["reference_images"].([]any); len(refs) != 0 {
+		var labels []string
+		for i := range refs {
+			labels = append(labels, fmt.Sprintf("[image%d] is attachment %d.", i+1, i+1))
+		}
+		opening := "Use the first attached image as the opening frame unless the description specifies another. Use the remaining images as references."
+		return "Create a video from the attached images and the description below. Use only the images attached to this request. " +
+			strings.Join(labels, " ") + " " + opening + "\n\n" + prompt, nil
 	}
 	return "Create a new video from the following text description. Return the generated video.\n\n" + prompt, nil
 }
@@ -147,11 +156,21 @@ func executeTenantMuseVideo(ctx context.Context, p *museVideoPlugin, store *tena
 	var result museVideoReceipt
 	var err error
 	if id == "" {
+		refs, _ := payload["references"].([]any)
+		if payload["references"] == nil || refs != nil && len(refs) == 0 {
+			delete(payload, "references")
+		}
+		if err := tenantReferenceData(store, job, payload); err != nil {
+			return nil, 0, "", fmt.Errorf("%w: Muse could not read the uploaded reference images", tenantcli.ErrTerminalUpstreamFailure)
+		}
 		prompt, promptErr := museVideoPrompt(payload)
 		if promptErr != nil {
 			return nil, 0, "", fmt.Errorf("%w: %v", tenantcli.ErrTerminalUpstreamFailure, promptErr)
 		}
-		body, _ := json.Marshal(map[string]string{"prompt": prompt})
+		body, marshalErr := json.Marshal(map[string]any{"prompt": prompt, "references": payload["reference_images"]})
+		if marshalErr != nil {
+			return nil, 0, "", fmt.Errorf("%w: invalid Muse request", tenantcli.ErrTerminalUpstreamFailure)
+		}
 		result, err = p.job(ctx, http.MethodPost, job.ID, body)
 		if err != nil {
 			// The POST may already have reached the worker. Recover its receipt

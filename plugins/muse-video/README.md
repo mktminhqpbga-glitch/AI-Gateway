@@ -12,7 +12,7 @@ python3 -m playwright install chromium
 python3 worker.py --state /path/to/private/muse-video --login
 ```
 
-Complete sign-in in the Chromium window. When it finishes, press Enter in the terminal. Run the worker on the same machine as AI-Gateway. Set `MUSE_VIDEO_PLUGIN_TOKEN` to the same private random value in both processes. The worker requires at least 24 characters.
+Complete sign-in in the Chromium window. When it finishes, press Enter in the terminal. Chromium keeps the session in `<state>/chromium`. Run the worker with the same `--state` path and proxy. If Muse asks you to sign in again, stop the worker and rerun `--login` with that same path. Run the worker on the same machine as AI-Gateway. Set `MUSE_VIDEO_PLUGIN_TOKEN` to the same private random value in both processes. The worker requires at least 24 characters.
 
 ```bash
 python3 worker.py --state /path/to/private/muse-video
@@ -24,7 +24,7 @@ For a configured network proxy, set `MUSE_VIDEO_BROWSER_PROXY` to the Chromium p
 
 ## Behavior
 
-The first version accepts text-to-video. Duration, ratio and resolution are included in the prompt as preferences. Muse controls the delivered dimensions and duration. The worker saves the new MP4 in its state directory and AI-Gateway copies it into its scoped media store. The worker state contains prompts and output files, so use a private directory and apply your local retention policy.
+The worker accepts text-to-video and up to seven PNG, JPEG or WebP reference images per request, with a combined limit of 20 MB. Upload images using `POST /v1/tenant/media` with the customer key. Pass the resulting IDs in the order you want, for example `"references": ["<first-media-id>", "<second-media-id>"]`. The worker waits for each image to appear in the composer before uploading the next one. In the prompt, `[image1]` is the first attachment, `[image2]` is the second, and so on. If the prompt does not say otherwise, the worker asks Muse to use the first image as the opening frame. Duration, ratio and resolution are included in the prompt as preferences. Muse controls the delivered dimensions and duration. The worker saves the new MP4 in its state directory and AI-Gateway copies it into its scoped media store. The worker state contains prompts, uploaded references and output files, so use a private directory and apply your local retention policy.
 
 The worker binds to `127.0.0.1` and accepts one browser job at a time. A duplicate ID with the same prompt retrieves the existing job. The worker records submission before clicking Send. If Chromium is interrupted after that point and the MP4 is unavailable, the job is marked unknown for review, with any automatic resubmission disabled.
 
@@ -34,6 +34,6 @@ The worker binds to `127.0.0.1` and accepts one browser job at a time. A duplica
 MUSE_TEST_CHROMIUM=/path/to/chromium python3 -m unittest discover -s . -v
 ```
 
-The Chromium test uses a local fixture intercepted under the Muse URL. It exercises the real browser without signing in or generating paid media.
+The Chromium test uses a local fixture intercepted under the Muse URL. It exercises ordered uploads and reopens a profile with a synthetic session without signing in to Muse or generating paid media.
 
 Muse composer and result selectors were adapted from [mac2API at 792b327](https://github.com/mktminhqpbga-glitch/mac2API/tree/792b3272048c605137723e07668c4783db5cd9ba). See [LICENSE.mac2API](LICENSE.mac2API).

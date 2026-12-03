@@ -2,9 +2,11 @@ package api
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +20,10 @@ func TestMuseVideoPluginTenantRoute(t *testing.T) {
 	const token = "test-muse-worker-token-long"
 	var posts atomic.Int32
 	created := make(chan string, 1)
+	first := []byte("\x89PNG\r\n\x1a\nfirst")
+	second := []byte("\xff\xd8\xffsecond")
+	expected := []string{"data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(second),
+		"data:image/png;base64," + base64.StdEncoding.EncodeToString(first)}
 	mp4 := []byte("\x00\x00\x00\x18ftypmp42fixture")
 	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token {
@@ -33,9 +39,15 @@ func TestMuseVideoPluginTenantRoute(t *testing.T) {
 			return
 		}
 		if r.Method == http.MethodPost {
-			var params map[string]string
-			if err := json.NewDecoder(r.Body).Decode(&params); err != nil || !strings.Contains(params["prompt"], "A red circle") {
-				t.Error("worker did not receive video prompt")
+			var params struct {
+				Prompt     string   `json:"prompt"`
+				References []string `json:"references"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&params); err != nil ||
+				!strings.Contains(params.Prompt, "A red circle") ||
+				!strings.Contains(params.Prompt, "[image1] is attachment 1. [image2] is attachment 2.") ||
+				!slices.Equal(params.References, expected) {
+				t.Error("worker did not receive references in the API's declared order")
 			}
 			if posts.Add(1) != 1 {
 				t.Error("job was submitted more than once")
@@ -87,11 +99,21 @@ func TestMuseVideoPluginTenantRoute(t *testing.T) {
 		}
 	}
 	if capabilities.Code != http.StatusOK || json.Unmarshal(capabilities.Body.Bytes(), &routes) != nil ||
-		len(routes.Data) != 1 || !routes.Data[0].Generate || routes.Data[0].References {
-		t.Fatalf("Muse video capability must advertise generation without reference uploads: %s", capabilities.Body)
+		len(routes.Data) != 1 || !routes.Data[0].Generate || !routes.Data[0].References {
+		t.Fatalf("Muse video capability must advertise image references: %s", capabilities.Body)
 	}
-	rec := call(http.MethodPost, "/v1/tenant/models/"+customer.Models[0].ID+"/video/generate", customer.APIKey,
-		`{"prompt":"A red circle","seconds":"4","aspect_ratio":"9:16","resolution":"720p"}`)
+	// Upload the two images in one order and request them in the opposite order.
+	firstMedia, err := server.tenantAPI.Store.PutMedia(customer.User.ID, customer.Key.ID, "", bytes.NewReader(first), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondMedia, err := server.tenantAPI.Store.PutMedia(customer.User.ID, customer.Key.ID, "", bytes.NewReader(second), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := fmt.Sprintf(`{"prompt":"A red circle","seconds":"4","aspect_ratio":"9:16","resolution":"720p","references":[%q,%q]}`,
+		secondMedia.ID, firstMedia.ID)
+	rec := call(http.MethodPost, "/v1/tenant/models/"+customer.Models[0].ID+"/video/generate", customer.APIKey, request)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("submitting Muse job failed: HTTP %d %s", rec.Code, rec.Body)
 	}
