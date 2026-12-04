@@ -1904,6 +1904,9 @@ func TestExampleAPIKeySafeModeShowsWarningAndKeepsManagement(t *testing.T) {
 		if !strings.Contains(rr.Body.String(), "management app") {
 			t.Fatalf("management panel body missing: %s", rr.Body.String())
 		}
+		if cache := rr.Header().Get("Cache-Control"); cache != "no-cache" {
+			t.Fatalf("management panel must be revalidated on reload, got %q", cache)
+		}
 	})
 
 	t.Run("proxy endpoints are blocked", func(t *testing.T) {

@@ -21,6 +21,7 @@ func TestSourceUpdateQueuesOnlyTheAdvertisedCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := gin.New()
+	router.GET("/", (&Handler{}).SourceUpdate)
 	router.POST("/", (&Handler{}).SourceUpdate)
 	request := func(remote, commit string) int {
 		recorder := httptest.NewRecorder()
@@ -47,6 +48,15 @@ func TestSourceUpdateQueuesOnlyTheAdvertisedCommit(t *testing.T) {
 	pending, err := os.ReadFile(filepath.Join(dir, "request"))
 	if err != nil || string(pending) != latest+"\n" {
 		t.Fatal("expected exactly the advertised commit in the pending request")
+	}
+	get := httptest.NewRequest(http.MethodGet, "/", nil)
+	get.RemoteAddr = "127.0.0.1:4567"
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, get)
+	var queued sourceUpdateStatus
+	if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &queued) != nil ||
+		queued.State != "queued" || queued.Latest != latest || recorder.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected fresh queued status, got HTTP %d: %s", recorder.Code, recorder.Body.String())
 	}
 }
 

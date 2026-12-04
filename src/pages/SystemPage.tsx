@@ -21,6 +21,12 @@ import {
   useThemeStore,
 } from '@/stores';
 import { apiClient, configApi, modelsApi, versionApi } from '@/services/api';
+import {
+  isSourceBuildVersion,
+  isSourceCommit,
+  panelNeedsReload,
+  sourceUpdateProgress,
+} from '@/services/api/version';
 import { useApiKeysForModels } from '@/hooks/useApiKeysForModels';
 import { formatDateTimeValue } from '@/utils/format';
 import { classifyModels } from '@/utils/models';
@@ -296,6 +302,46 @@ export function SystemPage() {
   const handleVersionCheck = useCallback(async () => {
     setCheckingVersion(true);
     try {
+      const source = await versionApi.sourceUpdate().catch((error: { status?: number }) => {
+        if (error.status === 404) return null;
+        throw error;
+      });
+      if (source) {
+        const progress = sourceUpdateProgress(source.state);
+        if (progress) {
+          showNotification(t(progress), 'info');
+        } else if (source.state === 'blocked' || source.state === 'failed') {
+          showNotification(
+            t(
+              source.reason
+                ? `system_info.source_update_${source.reason}`
+                : 'system_info.source_update_failed',
+              {
+                branch: source.branch,
+              }
+            ),
+            'warning'
+          );
+        } else if (!isSourceCommit(source.latest) || !isSourceCommit(source.current)) {
+          showNotification(t('system_info.source_update_check_unavailable'), 'warning');
+        } else if (source.latest !== source.current) {
+          showNotification(
+            t('system_info.version_update_available', {
+              version: `${source.branch || 'source'}-${source.latest.slice(0, 7)}`,
+            }),
+            'info'
+          );
+        } else if (panelNeedsReload(appVersion, source.current)) {
+          showNotification(t('system_info.source_update_panel_outdated'), 'warning');
+        } else {
+          showNotification(t('system_info.version_is_latest'), 'success');
+        }
+        return;
+      }
+      if (isSourceBuildVersion(auth.serverVersion)) {
+        showNotification(t('system_info.source_update_check_unavailable'), 'warning');
+        return;
+      }
       const data = await versionApi.checkLatest();
       const latestRaw = data?.['latest-version'] ?? data?.latest_version ?? data?.latest ?? '';
       const latest = typeof latestRaw === 'string' ? latestRaw : String(latestRaw ?? '');
@@ -324,7 +370,7 @@ export function SystemPage() {
     } finally {
       setCheckingVersion(false);
     }
-  }, [auth.serverVersion, showNotification, t]);
+  }, [appVersion, auth.serverVersion, showNotification, t]);
 
   useEffect(() => {
     fetchConfig().catch(() => {
@@ -396,7 +442,11 @@ export function SystemPage() {
                 </Button>
               </div>
               <div className={styles.tileValue}>{apiVersion}</div>
-              <SourceUpdateActions key={auth.apiBase} apiBase={auth.apiBase} />
+              <SourceUpdateActions
+                key={auth.apiBase}
+                apiBase={auth.apiBase}
+                appVersion={appVersion}
+              />
             </div>
 
             <div className={styles.infoTile}>

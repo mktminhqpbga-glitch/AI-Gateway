@@ -73,6 +73,11 @@ func StartAutoUpdater(ctx context.Context, configFilePath string) {
 	})
 }
 
+// SourceManaged reports whether the local source supervisor owns management.html.
+func SourceManaged() bool {
+	return strings.TrimSpace(os.Getenv("AI_GATEWAY_UPDATE_DIR")) != ""
+}
+
 func runAutoUpdater(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -117,6 +122,9 @@ func autoUpdateSkipReason(cfg *config.Config) (string, bool) {
 	}
 	if cfg.RemoteManagement.DisableAutoUpdatePanel {
 		return "disable-auto-update-panel is enabled", true
+	}
+	if SourceManaged() {
+		return "local source supervisor manages the control panel", true
 	}
 	return "", false
 }

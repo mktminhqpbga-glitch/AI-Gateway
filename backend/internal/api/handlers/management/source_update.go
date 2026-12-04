@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -46,6 +47,7 @@ func (h *Handler) SourceUpdate(c *gin.Context) {
 		c.Status(http.StatusNotFound)
 		return
 	}
+	c.Header("Cache-Control", "no-store")
 
 	status, err := readSourceUpdateStatus(dir)
 	if err != nil {
@@ -53,6 +55,11 @@ func (h *Handler) SourceUpdate(c *gin.Context) {
 		return
 	}
 	if c.Request.Method == http.MethodGet {
+		if (status.State == "idle" || status.State == "failed") && status.Latest != status.Current && sourceCommitPattern.MatchString(status.Latest) {
+			if pending, readErr := os.ReadFile(filepath.Join(dir, "request")); readErr == nil && strings.TrimSpace(string(pending)) == status.Latest {
+				status.State, status.Reason = "queued", ""
+			}
+		}
 		c.JSON(http.StatusOK, status)
 		return
 	}
