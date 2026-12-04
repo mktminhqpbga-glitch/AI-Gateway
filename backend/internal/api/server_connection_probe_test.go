@@ -6,8 +6,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MoeForge/moego/json"
+	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -15,12 +17,17 @@ import (
 
 type connectionProbeExecutor struct {
 	codexSearchCaptureExecutor
-	calls   int
-	payload []byte
+	calls           int
+	payload         []byte
+	waitForDeadline bool
 }
 
-func (e *connectionProbeExecutor) Execute(_ context.Context, _ *auth.Auth, req coreexecutor.Request, _ coreexecutor.Options) (coreexecutor.Response, error) {
+func (e *connectionProbeExecutor) Execute(ctx context.Context, _ *auth.Auth, req coreexecutor.Request, _ coreexecutor.Options) (coreexecutor.Response, error) {
 	e.calls++
+	if e.waitForDeadline {
+		<-ctx.Done()
+		return coreexecutor.Response{}, ctx.Err()
+	}
 	var body struct {
 		MaxTokens int  `json:"max_tokens"`
 		Stream    bool `json:"stream"`
@@ -88,6 +95,35 @@ func TestManagementConnectionProbeRequiresAuthAndUsesModelRouting(t *testing.T) 
 	}
 	if rec.Code != 200 || result.OK || result.Reason == "" || result.Stage != "chat_completions" {
 		t.Fatalf("failed probe lacks diagnosis HTTP %d: %s", rec.Code, rec.Body.String())
+	}
+
+	for _, tc := range []struct {
+		name         string
+		probeTimeout time.Duration
+		parentLimit  time.Duration
+		status       int
+		reason       string
+	}{
+		{"probe deadline", 100 * time.Millisecond, time.Second, 499, "probe_timeout"},
+		{"caller deadline", time.Second, 100 * time.Millisecond, http.StatusOK, "upstream_timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			executor.waitForDeadline = true
+			ctx, cancel := context.WithTimeout(context.Background(), tc.parentLimit)
+			defer cancel()
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v8/management/server/connection-test",
+				strings.NewReader(`{"model":"probe-text-model"}`)).WithContext(ctx)
+			c.Request.Header.Set("Content-Type", "application/json")
+			server.testAIConnection(c, tc.probeTimeout)
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != tc.status || result.OK || result.Reason != tc.reason {
+				t.Fatalf("deadline returned HTTP %d: %s", rec.Code, rec.Body)
+			}
+		})
 	}
 }
 

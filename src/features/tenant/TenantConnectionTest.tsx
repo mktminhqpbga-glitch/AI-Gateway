@@ -92,8 +92,7 @@ export function TenantConnectionTest() {
           throw error;
         });
         if (!result.ok) {
-          if (result.reason === 'probe_timeout' ||
-              (result.status === 499 && result.reason === 'upstream_timeout')) {
+          if (result.reason === 'probe_timeout') {
             throw new Error(t('tenant_tools.ai_probe_timeout'));
           }
           const cause = result.reason === 'upstream_timeout'

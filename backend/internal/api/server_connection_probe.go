@@ -34,8 +34,17 @@ type connectionProbeTransport interface {
 	VideosRetrieve(*gin.Context)
 }
 
+const connectionProbeTimeout = 120 * time.Second
+const connectionProbeTimeoutStatus = 499
+
+var errConnectionProbeTimeout = errors.New("AI connection test deadline elapsed")
+
 // TestAIConnection uses the same authenticated model routing as normal requests.
 func (s *Server) TestAIConnection(c *gin.Context) {
+	s.testAIConnection(c, connectionProbeTimeout)
+}
+
+func (s *Server) testAIConnection(c *gin.Context, timeout time.Duration) {
 	var request struct {
 		Model string `json:"model"`
 		Kind  string `json:"kind"`
@@ -46,7 +55,14 @@ func (s *Server) TestAIConnection(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Model không hợp lệ"})
 		return
 	}
-	catalog, err := s.tenantCoreCatalog(c.Request.Context())
+	ctx, cancel := context.WithTimeoutCause(c.Request.Context(), timeout, errConnectionProbeTimeout)
+	defer cancel()
+	start := time.Now()
+	catalog, err := s.tenantCoreCatalog(ctx)
+	if context.Cause(ctx) == errConnectionProbeTimeout {
+		writeConnectionProbeResult(c, start, request.Model, "unknown", "model_lookup", 0, false, ctx)
+		return
+	}
 	if err != nil {
 		log.WithFields(log.Fields{"component": "connection_test", "stage": "handler_initialization", "model": request.Model, "reason": "handler_unavailable", "result": "failed"}).Warn("AI connection test failed")
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "CLI chưa sẵn sàng"})
@@ -79,7 +95,7 @@ func (s *Server) TestAIConnection(c *gin.Context) {
 	}
 	imageModel := tenantImageEndpointSupportsModel(request.Model)
 	veoModel := tenantcli.IsVertexVeoModel(request.Model)
-	veoCredential := s.vertexVeoCredential(c.Request.Context(), request.Model, "")
+	veoCredential := s.vertexVeoCredential(ctx, request.Model, "")
 	videoModel := openai.SupportsVideoGeneration(request.Model) || veoCredential != nil
 	if !(request.Kind == "text" && !imageModel && !videoModel && !veoModel ||
 		request.Kind == "image" && imageModel || request.Kind == "video" && videoModel) {
@@ -87,9 +103,6 @@ func (s *Server) TestAIConnection(c *gin.Context) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 120*time.Second)
-	defer cancel()
-	start := time.Now()
 	var status int
 	var stage string
 	var valid bool
@@ -114,7 +127,11 @@ func (s *Server) TestAIConnection(c *gin.Context) {
 	} else {
 		status, stage, valid = runConnectionProbe(ctx, handler, request.Model, provider, request.Kind)
 	}
-	probeTimedOut := ctx.Err() == context.DeadlineExceeded && c.Request.Context().Err() == nil
+	writeConnectionProbeResult(c, start, request.Model, provider, stage, status, valid, ctx)
+}
+
+func writeConnectionProbeResult(c *gin.Context, started time.Time, model, provider, stage string, status int, valid bool, ctx context.Context) {
+	probeTimedOut := context.Cause(ctx) == errConnectionProbeTimeout
 	ok := !probeTimedOut && status >= 200 && status < 300 && valid
 	reason := ""
 	if !ok {
@@ -135,8 +152,9 @@ func (s *Server) TestAIConnection(c *gin.Context) {
 			reason = "upstream_request_failed"
 		}
 	}
-	fields := log.Fields{"component": "connection_test", "stage": stage, "model": request.Model,
-		"provider": provider, "upstream_status": status, "duration_ms": time.Since(start).Milliseconds(), "result": "success"}
+	duration := time.Since(started).Milliseconds()
+	fields := log.Fields{"component": "connection_test", "stage": stage, "model": model,
+		"provider": provider, "upstream_status": status, "duration_ms": duration, "result": "success"}
 	if !ok {
 		fields["result"] = "failed"
 		fields["reason"] = reason
@@ -144,8 +162,12 @@ func (s *Server) TestAIConnection(c *gin.Context) {
 	} else {
 		log.WithFields(fields).Info("AI connection test succeeded")
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": ok, "status": status,
-		"duration_ms": time.Since(start).Milliseconds(), "model": request.Model, "provider": provider,
+	responseStatus := http.StatusOK
+	if probeTimedOut {
+		responseStatus, status = connectionProbeTimeoutStatus, connectionProbeTimeoutStatus
+	}
+	c.JSON(responseStatus, gin.H{"ok": ok, "status": status,
+		"duration_ms": duration, "model": model, "provider": provider,
 		"stage": stage, "reason": reason})
 }
 

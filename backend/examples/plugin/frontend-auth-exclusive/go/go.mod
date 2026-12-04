@@ -1,7 +1,9 @@
-module github.com/router-for-me/CLIProxyAPI/v7/examples/plugin/frontend-auth-exclusive/go
+module github.com/router-for-me/CLIProxyAPI/v8/examples/plugin/frontend-auth-exclusive/go
 
-go 1.26.10
+go 1.26.11
 
-require github.com/router-for-me/CLIProxyAPI/v7 v7.0.0
+require github.com/router-for-me/CLIProxyAPI/v8 v8.0.0
 
-replace github.com/router-for-me/CLIProxyAPI/v7 => ../../../..
+require github.com/MoeForge/moego v0.1.0-alpha.5 // indirect
+
+replace github.com/router-for-me/CLIProxyAPI/v8 => ../../../..

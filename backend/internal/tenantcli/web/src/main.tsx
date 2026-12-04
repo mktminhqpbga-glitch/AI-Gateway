@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/global.scss';
 import './tenant.scss';
@@ -20,9 +20,10 @@ type BillingEvent={id:string;job_id:string;user_id:string;key_id:string;event:st
 type Capabilities={text_generate:boolean;image_generate:boolean;image_edit:boolean;video_generate:boolean;reference_upload:boolean;audio_input:boolean;document_input:boolean;note:string};
 const categories=[{id:'text',label:'Văn bản',icon:'T'},{id:'image',label:'Hình ảnh',icon:'I'},{id:'video',label:'Video',icon:'V'}] as const;
 
-function App() {
+export function App() {
   const [token,setToken]=useState('');
   const [ready,setReady]=useState(false);
+  const session = useRef(new AbortController());
   const [section,setSection]=useState('overview');
   const [search,setSearch]=useState('');
   const [jobFilter,setJobFilter]=useState('all');
@@ -64,17 +65,20 @@ function App() {
   const [keyRate,setKeyRate]=useState(60);
   const [editQuota,setEditQuota]=useState<Record<string,string>>({});
 
-  async function api<T=unknown>(path:string,method='GET',body?:unknown):Promise<T> {
-    const endpoint = path;
-    const resp=await fetch(endpoint,{
+  const api = useCallback(async <T,>(path:string,method='GET',body?:unknown):Promise<T> => {
+    const { signal } = session.current;
+    const resp=await fetch(path,{
       method,headers:{Authorization:'Bearer '+token,...(body!==undefined?{'Content-Type':'application/json'}:{})},
       body:body!==undefined?JSON.stringify(body):undefined,
+      cache:'no-store',signal,
     });
     const value=await resp.json();
+    signal.throwIfAborted();
     if(!resp.ok)throw new Error(value?.error?.message||'Yêu cầu thất bại.');
     return value as T;
-  }
-  async function refresh() {
+  }, [token]);
+  const refresh = useCallback(async () => {
+    const { signal } = session.current;
     const [u,r,k,g,j,o,usage,d,pluginData,prices,billing,available]=await Promise.all([
       api<{data:User[]}>('/v0/management/tenants/users'),api<{data:Route[]}>('/v0/management/tenants/models'),
       api<{data:Key[]}>('/v0/management/tenants/keys'),api<{data:Grant[]}>('/v0/management/tenants/grants'),
@@ -86,24 +90,44 @@ function App() {
       api<{data:BillingEvent[]}>('/v0/management/tenants/billing'),
       api<{data:Capabilities}>('/v0/management/tenants/capabilities'),
     ]);
+    signal.throwIfAborted();
     setUsers(u.data);setRoutes(r.data);setKeys(k.data);setGrants(g.data);setJobs(j.data);setOverview(o);
     setKeyUsage(usage.keys);setModelDefaults(d.data);setPlugins(pluginData.data);
     setUserPrices(prices.data);setBillingEvents(billing.data);setCapabilities(available.data);
     setReady(true);
+  }, [api]);
+  useEffect(()=>{if(ready){const t=setInterval(()=>void refresh().catch(()=>{}),10000);return ()=>clearInterval(t);}},[ready,refresh]);
+
+  function resetSession(nextToken = '') {
+    session.current.abort();
+    session.current = new AbortController();
+    setToken(nextToken);
+    setReady(false);
+    setNewKey('');
+    setError('');
+    setNotice('');
+    setSaving(false);
+    setEditQuota({});
+    setPriceDrafts({});
   }
-  useEffect(()=>{if(ready){const t=setInterval(()=>void refresh().catch(()=>{}),10000);return ()=>clearInterval(t);}},[ready,token]);
 
   async function perform(operation:()=>Promise<unknown>, success='Đã cập nhật') {
     if(saving)return;
+    const { signal } = session.current;
     setSaving(true);setError('');setNotice('');
-    try{await operation();setNotice(success);await refresh();}
-    catch(e){setError(e instanceof Error?e.message:String(e));}
-    finally{setSaving(false);}
+    try{await operation();signal.throwIfAborted();setNotice(success);await refresh();}
+    catch(e){if(!signal.aborted)setError(e instanceof Error?e.message:String(e));}
+    finally{if(!signal.aborted)setSaving(false);}
   }
   async function connect(e:FormEvent) {
     e.preventDefault();
+    if(saving)return;
+    const { signal } = session.current;
     setError('');
-    try{await refresh();}catch(e){setError(e instanceof Error?e.message:String(e));}
+    setSaving(true);
+    try{await refresh();}
+    catch(e){if(!signal.aborted)setError(e instanceof Error?e.message:String(e));}
+    finally{if(!signal.aborted)setSaving(false);}
   }
   function selectKind(next:MediaKind){
     setKind(next);setProvider(next==='video'?'xai':'codex');setPool(next==='video'?'xai':'codex');
@@ -124,9 +148,9 @@ function App() {
       <p>Nhập khóa quản trị CLIProxyAPI hiện tại để sử dụng chung quyền quản trị.</p>
       <form onSubmit={connect}>
         <label htmlFor="adminToken">Management Key CLIProxyAPI</label>
-        <input id="adminToken" type="password" className="input" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} placeholder="Management Key hiện có" required/>
+        <input id="adminToken" type="password" className="input" autoComplete="off" value={token} onChange={e=>resetSession(e.target.value)} placeholder="Management Key hiện có" required/>
         {error&&<p className="tg-error" role="alert">{error}</p>}
-        <button className="btn btn-primary" type="submit">Mở bảng điều khiển</button>
+        <button className="btn btn-primary" type="submit" disabled={saving}>Mở bảng điều khiển</button>
       </form>
       <p className="tg-hint">Dùng khóa quản trị CLIProxyAPI đang có. Khóa không được ghi vào trình duyệt.</p>
     </div>
@@ -148,7 +172,7 @@ function App() {
       ].map(([id,label,icon])=><button key={id} className={'tg-nav '+(section===id?'tg-active':'')} onClick={()=>setSection(id)}><span>{icon}</span>{label}</button>)}
       <div className="tg-side-footer">
         <span className="tg-dot"/>{overview.mode==='native-cli'?'CHẠY TRONG CLI CHÍNH':'CHƯA KẾT NỐI'}
-        {button('Khóa giao diện',()=>{setReady(false);setToken('');setNewKey('');})}
+        <button type="button" className="btn btn-secondary" onClick={()=>resetSession()}>Khóa giao diện</button>
       </div>
     </aside>
     <main className="tg-main">

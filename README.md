@@ -6,9 +6,11 @@ Repository này lưu **mã nguồn** của hệ thống quản trị CPAMC và b
 - **CLIProxyAPI:** mã Go tại [`backend/`](backend/), phục vụ API `/v1`, quản trị, xác thực, định tuyến và tenant API.
 - **Triển khai hiện tại:** backend phục vụ giao diện CPAMC từ `http://127.0.0.1:8317/management.html`; **không cần chạy** Vite Preview cổng 6969.
 - **Build UI:** `bun install && bun run build`; sau đó chép `dist/index.html` vào thư mục `static/management.html` của CLIProxyAPI runtime.
-- **Build backend:** `cd backend && go build -o cli-proxy-api ./cmd/server` (cấu hình và dữ liệu chạy phải quản lý riêng, **không commit**).
+- **Build backend:** dùng Go 1.26.11 trở lên và chạy `cd backend && go build -o cli-proxy-api ./cmd/server`. Quản lý cấu hình và dữ liệu chạy trong runtime riêng.
 
 **OAuth Antigravity:** bản nguồn GitHub không chứa client credential viết cứng. Nếu cần tính năng này, cấu hình `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID` và `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET` trong **môi trường chạy riêng**, không đưa giá trị vào Git.
+
+Xem [bản đồ đầu vào và đầu ra](docs/luong-dau-vao-dau-ra.md) cho Toonflow, API khách hàng, Muse và bảng quản trị.
 
 **Bảo mật:** không đưa API Key, cookie, OAuth credentials, cấu hình `config.yaml` thực, tenant database hoặc dữ liệu runtime lên GitHub. Đây là mã nguồn, **không phải bản sao dữ liệu máy Mac**.
 
@@ -175,6 +177,8 @@ trong runtime, kiểm tra `/healthz` và bản HTML trước khi ghi nhận comm
 chạy, và khởi động lại bản trước nếu ứng viên không lên. Nhật ký build ở
 `update/build.log` trong runtime. Checkout Git và dữ liệu tenant được giữ ở chỗ
 cũ.
+
+Các bản build backend cần Go 1.26.11 trở lên. Trình giám sát mới chọn bản Go mới nhất trong thư mục `tools/go-*/go/bin` và dùng cơ chế chọn toolchain tự động khi cần. Nếu trình giám sát cũ vẫn ghim Go 1.26.10 với `GOTOOLCHAIN=local`, tải và khởi động lại script theo bước trên trước khi bấm cập nhật.
 
 Khóa API tenant phát hành mới hiển thị trong trang **Khách hàng & API → Tài
 khoản API**. Sao lưu tệp `tenants.db.key` cùng cơ sở dữ liệu tenant và bảo vệ

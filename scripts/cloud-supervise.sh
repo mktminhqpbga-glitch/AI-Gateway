@@ -27,8 +27,12 @@ if [[ ! "$port" =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
   exit 2
 fi
 base_url="http://127.0.0.1:$port"
-export PATH="$tools_dir/bin:$tools_dir/go-1.26.10/go/bin:$PATH"
-export GOTOOLCHAIN=local GOMODCACHE="$tools_dir/go-mod" GOCACHE="$tools_dir/go-cache" GOPATH="$tools_dir/go-work"
+go_binary=$(printf '%s\n' "$tools_dir"/go-*/go/bin/go | sort -V | tail -n 1)
+if [[ -x "$go_binary" ]]; then
+  PATH="$(dirname "$go_binary"):$PATH"
+fi
+export PATH="$tools_dir/bin:$PATH"
+export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}" GOMODCACHE="$tools_dir/go-mod" GOCACHE="$tools_dir/go-cache" GOPATH="$tools_dir/go-work"
 export BUN_INSTALL_CACHE_DIR="$tools_dir/bun-cache" XDG_CONFIG_HOME="$tools_dir/bun-config"
 export AI_GATEWAY_UPDATE_DIR="$runtime/update"
 install -d -m 700 "$AI_GATEWAY_UPDATE_DIR"
