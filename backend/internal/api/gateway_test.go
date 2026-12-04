@@ -245,6 +245,34 @@ func TestGatewayMuseVideoUsesItsOwnWorker(t *testing.T) {
 	t.Fatal("timed out waiting for the Muse job")
 }
 
+func TestGatewayRejectsCutoverWithEnabledIntegratedVideo(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "tenant-platform", "tenants.db")
+	store, err := tenantcli.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = store.UpsertModel(tenantcli.Model{
+		ID: "legacy-grok", Kind: "video", Label: "Legacy Grok video", Provider: "xai",
+		UpstreamModel: "grok-imagine-video", PoolID: "xai", MaxConcurrent: 1,
+		PriceCredits: 1, PricingUnit: "request", MaxUnits: 1, Enabled: true,
+	})
+	if closeErr := store.Close(); err != nil || closeErr != nil {
+		t.Fatalf("prepare legacy video state: %v %v", err, closeErr)
+	}
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":[]}`)
+	}))
+	defer core.Close()
+	gateway, err := NewGateway(GatewayOptions{CoreAddress: core.URL, CoreKey: "test-core-key", StateConfigPath: filepath.Join(dir, "config.yaml")})
+	if gateway != nil {
+		_ = gateway.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "legacy-grok") {
+		t.Fatalf("expected a clear cutover block for the existing route, got %v", err)
+	}
+}
+
 func gatewayRequest(gateway http.Handler, method, route, key, body string, remote bool) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, route, strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:1234"

@@ -29,12 +29,7 @@ def fetch(url):
     return urlopen(request, timeout=45)
 
 
-def install_release(directory, tag):
-    system = SYSTEMS.get(platform.system())
-    machine = MACHINES.get(platform.machine())
-    if not system or not machine:
-        raise ValueError("This installer supports macOS and Linux on amd64 and arm64")
-
+def stable_release(tag):
     selector = f"tags/{tag}" if tag else "latest"
     endpoint = f"https://api.github.com/repos/{REPOSITORY}/releases/{selector}"
     with fetch(endpoint) as source:
@@ -47,6 +42,16 @@ def install_release(directory, tag):
         or (tag and tag != version)
     ):
         raise ValueError("Expected a stable CLIProxyAPI release")
+    return release
+
+
+def install_release(directory, tag):
+    system = SYSTEMS.get(platform.system())
+    machine = MACHINES.get(platform.machine())
+    if not system or not machine:
+        raise ValueError("This installer supports macOS and Linux on amd64 and arm64")
+    release = stable_release(tag)
+    version = release["tag_name"]
     filename = f"CLIProxyAPI_{version[1:]}_{system}_{machine}.tar.gz"
     asset = next((item for item in release["assets"] if item["name"] == filename), None)
     if asset is None:
@@ -84,13 +89,21 @@ def install_release(directory, tag):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--directory", type=Path, required=True, help="Versioned binary directory")
+    parser.add_argument("--directory", type=Path, help="Versioned binary directory")
+    parser.add_argument("--latest-tag", action="store_true", help="Print the latest stable release tag")
     parser.add_argument("--tag", help="Stable release tag. Defaults to the latest stable release.")
     args = parser.parse_args()
     if args.tag and not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", args.tag):
         parser.error("--tag must be a stable release tag such as v8.1.15")
+    if args.latest_tag and (args.directory or args.tag):
+        parser.error("--latest-tag is a separate operation")
+    if not args.latest_tag and not args.directory:
+        parser.error("--directory is required when installing")
     try:
-        print(install_release(args.directory.resolve(), args.tag))
+        if args.latest_tag:
+            print(stable_release(None)["tag_name"])
+        else:
+            print(install_release(args.directory.resolve(), args.tag))
     except (ValueError, OSError, KeyError, tarfile.TarError) as error:
         parser.exit(1, f"CLIProxyAPI install failed: {error}\n")
 

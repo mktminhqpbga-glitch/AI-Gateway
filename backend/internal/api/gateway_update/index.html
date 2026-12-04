@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cập nhật CLIProxyAPI · AI-Gateway</title>
+  <link rel="stylesheet" href="/management/core-update/theme.css">
+  <script defer src="/management/core-update/update.js"></script>
+</head>
+<body>
+  <main>
+    <nav aria-label="Quản lý AI-Gateway">
+      <a href="/management.html">Quản lý CLIProxyAPI</a>
+      <a href="/management/tenants/">Khách hàng &amp; API</a>
+    </nav>
+    <h1>Cập nhật CLIProxyAPI</h1>
+    <section aria-labelledby="release">
+      <h2 id="release">Bản phát hành chính thức</h2>
+      <p><strong>Đang chạy</strong> <output id="current">Chưa kiểm tra</output></p>
+      <p><strong>Mới nhất</strong> <output id="latest">Chưa kiểm tra</output></p>
+      <form id="update">
+        <label for="password">Khóa quản trị CLIProxyAPI</label>
+        <input id="password" type="password" required autocomplete="off">
+        <div class="actions">
+          <button id="check" type="submit">Kiểm tra cập nhật</button>
+          <button id="install" type="button" disabled>Cập nhật và khởi động lại</button>
+        </div>
+      </form>
+      <p id="status" role="status">Nhập khóa quản trị để kiểm tra bản phát hành.</p>
+    </section>
+  </main>
+</body>
+</html>

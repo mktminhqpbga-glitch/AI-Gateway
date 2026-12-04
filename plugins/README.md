@@ -39,8 +39,29 @@ Use a separate state directory while validating. The existing installer and acti
 
    Verify an ordinary CLI key against `/v1/models` and a scoped customer key against `/v1/models` and `/v1/chat/completions`. Verify existing customer model grants on a copy before using any existing state. The connection test endpoint is `POST /v8/management/server/connection-test`.
 
-## Update and cutover
+## Update the official core from AI-Gateway
 
-Install a candidate core tag in parallel and use its binary with an isolated configuration. Test the core API, Gateway integration, and enabled worker connections before switching the core process. Keep the previous binary available for rollback. The core update leaves the Gateway binary, customer database, media directory and Muse profile in their respective directories.
+The managed mode owns the CLIProxyAPI process. Stop a manually started core on the same private port before starting managed mode. Keep the Gateway state and the core configuration in their respective directories.
 
-The standalone Gateway currently serves tenant text, images and Muse Video. The official native video API is available to ordinary CLI keys. Tenant Grok video on the split deployment requires a way to restore the selected upstream credential across a core restart. Keep using the existing deployment for those jobs during this phase. Before migrating live data, stop new submissions, let active jobs finish, and make a complete backup of the state directories. The installer only stages releases. Switching the production process and enabling a one-click update in the frontend are separate steps.
+From the repository root, after installing the initial release and building the Gateway, start it with:
+
+```sh
+./backend/ai-gateway \
+  -listen 127.0.0.1:18318 \
+  -core http://127.0.0.1:18317 \
+  -state-config /absolute/path/to/isolated-gateway/config.yaml \
+  -managed-core-config /absolute/path/to/core-config.yaml \
+  -core-releases "$PWD/.local/cores" \
+  -core-installer "$PWD/scripts/install-official-core.py" \
+  -initial-core-tag v8.1.15
+```
+
+Set `AI_GATEWAY_CORE_KEY` as in the trial above. The managed core uses a v8 configuration with `server.host: 127.0.0.1` and the same port as `-core`. A local process lock prevents two managers from using the same config. After an upgrade, the release recorded next to that config takes precedence over `-initial-core-tag`.
+
+Open `/management/core-update/`, enter the CLIProxyAPI management key, and click **Kiểm tra cập nhật**. When a newer stable release is available, click **Cập nhật và khởi động lại**. The Gateway verifies the published SHA-256 digest and starts the candidate with an isolated config. Before switching on the configured private port, it checks for active tenant jobs and requests through the Gateway. The Gateway continues serving its own APIs during the switch. On failure, it starts the previous core again. Keep the previous release installed for this rollback.
+
+Use a maintenance window for calls made directly to the private core and for outstanding native video jobs whose HTTP requests have already returned. The updater preserves the installed binaries and uses the runtime configuration in place. It rolls back the binary, not changes made independently to a core configuration or credentials.
+
+## Production cutover
+
+The standalone Gateway currently serves tenant text, images and Muse Video. The official native video API is available to ordinary CLI keys. Tenant Grok video in the split deployment needs a way to restore the selected upstream credential across a core restart. During this phase, the split Gateway declines to open a database with an enabled tenant video route that needs the integrated deployment. Use the integrated deployment for those models, including existing Grok or Veo configurations. Before migrating live data, stop new submissions, let active jobs finish, and make a complete backup of the state directories.

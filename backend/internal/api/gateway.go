@@ -19,6 +19,7 @@ import (
 	"github.com/MoeForge/moego/json"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/coreupdate"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai"
 )
 
@@ -39,6 +40,7 @@ type GatewayOptions struct {
 	StateConfigPath string
 	MuseVideo       bool
 	ConnectionTest  bool
+	OfficialUpdates *coreupdate.Manager
 }
 
 func NewGateway(options GatewayOptions) (*Gateway, error) {
@@ -61,10 +63,9 @@ func NewGateway(options GatewayOptions) (*Gateway, error) {
 	_ = engine.SetTrustedProxies(nil)
 	engine.RedirectTrailingSlash = false
 	s := &Server{engine: engine, cfg: &config.Config{}, gatewayCore: core, configFilePath: options.StateConfigPath}
-	s.setupTenantClientRoutes()
-	if s.tenantAPI == nil {
+	if err := s.setupTenantClientRoutes(); err != nil {
 		core.transport.CloseIdleConnections()
-		return nil, errors.New("the Gateway tenant database is unavailable")
+		return nil, fmt.Errorf("start Gateway tenant platform: %w", err)
 	}
 	for _, prefix := range []string{"/v8/management", "/v0/management"} {
 		group := engine.Group(prefix, core.requireManagement)
@@ -86,7 +87,18 @@ func NewGateway(options GatewayOptions) (*Gateway, error) {
 		}
 	}
 	if options.ConnectionTest {
-		v8.POST("/server/connection-test", s.TestAIConnection)
+		v8.POST("/server/connection-test", func(c *gin.Context) {
+			release, ok := core.activity.enter()
+			if !ok {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": errCoreRestarting.Error()})
+				return
+			}
+			defer release()
+			s.TestAIConnection(c)
+		})
+	}
+	if options.OfficialUpdates != nil {
+		s.registerOfficialUpdate(v8, options.OfficialUpdates)
 	}
 
 	proxy := &httputil.ReverseProxy{
@@ -134,10 +146,18 @@ func NewGateway(options GatewayOptions) (*Gateway, error) {
 			hasRoutePrefix(requestPath, "/v8/management/tenants") ||
 			hasRoutePrefix(requestPath, "/v0/management/tenants") ||
 			options.MuseVideo && (requestPath == "/v8/management/oauth/muse-video" || hasRoutePrefix(requestPath, "/management/muse")) ||
-			options.ConnectionTest && requestPath == "/v8/management/server/connection-test" {
+			options.ConnectionTest && requestPath == "/v8/management/server/connection-test" ||
+			options.OfficialUpdates != nil && (requestPath == officialUpdateAPI || hasRoutePrefix(requestPath, officialUpdatePage)) {
 			engine.ServeHTTP(w, r)
 			return
 		}
+		release, ok := core.activity.enter()
+		if !ok {
+			w.Header().Set("Retry-After", "3")
+			http.Error(w, "CLIProxyAPI đang khởi động lại", http.StatusServiceUnavailable)
+			return
+		}
+		defer release()
 		proxy.ServeHTTP(w, r)
 	})
 	return &Gateway{Handler: handler, server: s}, nil
@@ -192,6 +212,7 @@ func bearerSecret(header string) string {
 }
 
 type gatewayCore struct {
+	activity  coreActivity
 	museVideo bool
 	address   *url.URL
 	key       string
@@ -238,6 +259,11 @@ func (g *gatewayCore) request(ctx context.Context, method, route string, body io
 }
 
 func (g *gatewayCore) execute(ctx context.Context, method, route string, body []byte) ([]byte, int, error) {
+	release, ok := g.activity.enter()
+	if !ok {
+		return nil, http.StatusServiceUnavailable, errCoreRestarting
+	}
+	defer release()
 	headers := http.Header{"Authorization": {"Bearer " + g.key}, "Content-Type": {"application/json"}}
 	res, err := g.request(ctx, method, route, bytes.NewReader(body), headers)
 	if err != nil {
@@ -255,6 +281,13 @@ func (g *gatewayCore) execute(ctx context.Context, method, route string, body []
 }
 
 func (g *gatewayCore) requireManagement(c *gin.Context) {
+	release, ok := g.activity.enter()
+	if !ok {
+		c.Header("Retry-After", "3")
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": errCoreRestarting.Error()})
+		return
+	}
+	defer release()
 	headers := make(http.Header)
 	for _, name := range []string{"Authorization", "X-Management-Key"} {
 		if value := c.GetHeader(name); value != "" {

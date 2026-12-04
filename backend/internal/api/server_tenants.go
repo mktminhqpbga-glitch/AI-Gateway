@@ -19,15 +19,28 @@ import (
 
 // setupTenantClientRoutes installs the tenant system inside the SAME CLIProxyAPI process.
 // No sidecar, new browser, extra TCP port or legacy API key migration is required.
-func (s *Server) setupTenantClientRoutes() {
+func (s *Server) setupTenantClientRoutes() error {
 	if s == nil || s.engine == nil {
-		return
+		return nil
 	}
 	dbPath := filepath.Join(filepath.Dir(s.configFilePath), "tenant-platform", "tenants.db")
 	store, err := tenantcli.Open(dbPath)
 	if err != nil {
 		log.WithError(err).Error("tenant platform unavailable; keeping legacy routes unchanged")
-		return
+		return err
+	}
+	if s.gatewayCore != nil {
+		models, err := store.Models()
+		if err != nil {
+			_ = store.Close()
+			return err
+		}
+		for _, model := range models {
+			if model.Enabled && model.Kind == "video" && (model.Provider != museVideoProvider || model.UpstreamModel != museVideoModel) {
+				_ = store.Close()
+				return fmt.Errorf("tenant video route %q needs the integrated deployment", model.ID)
+			}
+		}
 	}
 	handler := openai.NewOpenAIAPIHandler(s.handlers)
 	executor := func(ctx context.Context, job tenantcli.Job) (json.RawMessage, int64, string, error) {
@@ -166,6 +179,7 @@ func (s *Server) setupTenantClientRoutes() {
 		a.ServeUI(c)
 	})
 	a.Start()
+	return nil
 }
 
 // addTenantAdminRoutes uses the same Management API authentication middleware.

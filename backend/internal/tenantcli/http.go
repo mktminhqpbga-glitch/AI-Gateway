@@ -27,6 +27,7 @@ type API struct {
 	VideoReferencesEnabled func(Model) bool
 	mu                     sync.Mutex
 	workers                map[string]struct{}
+	schedulingPaused       bool
 	rate                   map[string][]time.Time
 	stopOnce               sync.Once
 	stopCh                 chan struct{}
@@ -998,6 +999,24 @@ type Result struct {
 	UpstreamJobID string
 }
 
+// PauseSchedulingIfIdle prevents new claims while the core is replaced.
+func (a *API) PauseSchedulingIfIdle() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.schedulingPaused || len(a.workers) > 0 {
+		return false
+	}
+	a.schedulingPaused = true
+	return true
+}
+
+func (a *API) ResumeScheduling() {
+	a.mu.Lock()
+	a.schedulingPaused = false
+	a.mu.Unlock()
+	a.Schedule()
+}
+
 func (a *API) Schedule() {
 	if a.Executor == nil {
 		return
@@ -1008,11 +1027,16 @@ func (a *API) Schedule() {
 			return
 		default:
 		}
-		job, e := a.Store.Claim()
-		if e != nil || job == nil {
+		a.mu.Lock()
+		if a.schedulingPaused {
+			a.mu.Unlock()
 			return
 		}
-		a.mu.Lock()
+		job, e := a.Store.Claim()
+		if e != nil || job == nil {
+			a.mu.Unlock()
+			return
+		}
 		a.workers[job.ID] = struct{}{}
 		a.mu.Unlock()
 		go func(j Job) {
