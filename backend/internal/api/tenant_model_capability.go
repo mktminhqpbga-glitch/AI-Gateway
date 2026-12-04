@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/tenantcli"
 )
 
 // tenantImageEndpointSupportsModel is deliberately stricter than the model
@@ -37,4 +39,14 @@ func tenantVideoEndpointSupportsModel(provider, model string) bool {
 	default:
 		return false
 	}
+}
+
+func (s *Server) tenantVideoRouteAvailable(ctx context.Context, provider, model string) bool {
+	if s.gatewayCore != nil {
+		return false
+	}
+	if provider == "vertex" && tenantcli.IsVertexVeoModel(model) {
+		return s.vertexVeoCredential(ctx, model, "") != nil
+	}
+	return tenantVideoEndpointSupportsModel(provider, model)
 }

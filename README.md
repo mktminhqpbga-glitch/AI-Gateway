@@ -181,6 +181,22 @@ khoản API**. Sao lưu tệp `tenants.db.key` cùng cơ sở dữ liệu tenant
 quyền truy cập vào tệp khóa. Khóa đời cũ chỉ có hash nên cần cấp lại nếu đã mất
 bản gốc.
 
+### Tạo video Veo bằng khóa khách hàng
+
+Chế độ chạy backend tích hợp dùng **Vertex AI** với tài khoản dịch vụ có quyền gọi Veo trong dự án và vùng đã cấu hình. Tuyến Veo dành cho khóa khách hàng được phục vụ ở chế độ này. Sau khi nhập tài khoản bằng tùy chọn `-vertex-import` hoặc API quản trị hiện có, đặt `location` thành vùng hỗ trợ Veo của dự án và thêm `openapi_models` vào **bản ghi xác thực Vertex trong thư mục auth của CLIProxyAPI**. Giữ nguyên thông tin xác thực có sẵn. Ví dụ trường cần thêm, không kèm thông tin xác thực:
+
+```json
+{"location":"us-central1","openapi_models":["veo-3.1-generate-001","veo-3.1-fast-generate-001"]}
+```
+
+Dùng ID model gốc khi đăng ký cho tài khoản dịch vụ. Sau khi danh mục tải lại, chọn Veo trong mục **Khách hàng & API** và tải lại danh sách model trong Toonflow. Yêu cầu video dùng tuyến tenant hiện có, ví dụ `POST /v1/tenant/models/cli-video-veo-3-1-fast-generate-001/video/generate` với khóa khách hàng và `Idempotency-Key`:
+
+```json
+{"prompt":"A red circle moving on a white background","seconds":8,"aspect_ratio":"9:16","resolution":"720p"}
+```
+
+Bản tích hợp tạo một video từ văn bản hoặc từ một ảnh PNG/JPEG đã tải qua `/v1/tenant/media`. Trường `references` là mảng chứa mã ảnh do API trả về. Chọn 4, 6 hoặc 8 giây và tỷ lệ 16:9 hoặc 9:16. Chế độ 1080p yêu cầu 8 giây. Theo dõi tác vụ qua `GET /v1/tenant/jobs/:job` và tải video từ đường dẫn trong kết quả với cùng khóa khách hàng.
+
 ## Security
 
 Treat the management key as a secret. When **remember password** is enabled, it is persisted in browser storage using reversible obfuscation — **not encryption**.

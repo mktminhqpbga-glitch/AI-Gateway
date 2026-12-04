@@ -3,12 +3,14 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"time"
 
 	"github.com/MoeForge/moego/json"
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/tenantcli"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai"
 	log "github.com/sirupsen/logrus"
 )
@@ -76,8 +78,10 @@ func (s *Server) TestAIConnection(c *gin.Context) {
 		request.Kind = "text"
 	}
 	imageModel := tenantImageEndpointSupportsModel(request.Model)
-	videoModel := openai.SupportsVideoGeneration(request.Model)
-	if !(request.Kind == "text" && !imageModel && !videoModel ||
+	veoModel := tenantcli.IsVertexVeoModel(request.Model)
+	veoCredential := s.vertexVeoCredential(c.Request.Context(), request.Model, "")
+	videoModel := openai.SupportsVideoGeneration(request.Model) || veoCredential != nil
+	if !(request.Kind == "text" && !imageModel && !videoModel && !veoModel ||
 		request.Kind == "image" && imageModel || request.Kind == "video" && videoModel) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Model không hỗ trợ loại test đã chọn"})
 		return
@@ -86,7 +90,30 @@ func (s *Server) TestAIConnection(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 120*time.Second)
 	defer cancel()
 	start := time.Now()
-	status, stage, valid := runConnectionProbe(ctx, handler, request.Model, provider, request.Kind)
+	var status int
+	var stage string
+	var valid bool
+	if veoCredential != nil && request.Kind == "video" {
+		provider = "vertex"
+		stage = "video_generation"
+		client := s.newVertexVeoClient(ctx, veoCredential, request.Model)
+		body, _, _ := vertexVeoPayload(map[string]any{"prompt": "A red circle moving slowly on a white background.", "seconds": "4"})
+		operation, err := client.call(ctx, "predictLongRunning", body, 1_000_000)
+		if err == nil {
+			_, err = client.await(ctx, operation)
+		}
+		var upstreamStatus vertexVeoHTTPError
+		switch {
+		case err == nil:
+			status, valid = http.StatusOK, true
+		case errors.As(err, &upstreamStatus):
+			status = int(upstreamStatus)
+		default:
+			status = http.StatusBadGateway
+		}
+	} else {
+		status, stage, valid = runConnectionProbe(ctx, handler, request.Model, provider, request.Kind)
+	}
 	probeTimedOut := ctx.Err() == context.DeadlineExceeded && c.Request.Context().Err() == nil
 	ok := !probeTimedOut && status >= 200 && status < 300 && valid
 	reason := ""

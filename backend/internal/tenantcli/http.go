@@ -936,7 +936,7 @@ func (a *API) submit(c *gin.Context, modelID, kind, action string) {
 				continue
 			}
 			if a.MediaEnabled == nil || !a.MediaEnabled(m, action) {
-				c.AbortWithStatusJSON(http.StatusNotImplemented, gin.H{"error": gin.H{"code": "upstream_adapter_not_verified", "message": "Model này chưa có adapter cho tác vụ đã chọn. Với video, hãy dùng model Grok Imagine Video đã được cấp quyền. Yêu cầu chưa được gửi tới nhà cung cấp."}})
+				c.AbortWithStatusJSON(http.StatusNotImplemented, gin.H{"error": gin.H{"code": "upstream_adapter_not_verified", "message": "Model chưa hỗ trợ tác vụ này trong danh mục của khóa khách hàng. Yêu cầu chưa được gửi tới nhà cung cấp."}})
 				return
 			}
 			break

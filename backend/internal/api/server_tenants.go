@@ -53,6 +53,12 @@ func (s *Server) setupTenantClientRoutes() error {
 		if job.Kind == "video" && job.Snapshot.Provider == museVideoProvider && job.Snapshot.UpstreamModel == museVideoModel {
 			return executeTenantMuseVideo(ctx, s.tenantMuseVideoPlugin(), store, job, payload)
 		}
+		vertexVideo := s.gatewayCore == nil && job.Kind == "video" && job.Snapshot.Provider == "vertex" && tenantcli.IsVertexVeoModel(job.Snapshot.UpstreamModel)
+		if vertexVideo && job.UpstreamJobID != "" {
+			// Polling an existing Veo operation does not need the original upload.
+			delete(payload, "references")
+			return s.executeTenantVertexVeo(ctx, store, job, payload)
+		}
 		if err := tenantReferenceData(store, job, payload); err != nil {
 			return nil, 0, "", err
 		}
@@ -61,6 +67,9 @@ func (s *Server) setupTenantClientRoutes() error {
 				// A native upstream receipt cannot safely restore its selected credential
 				// over the public HTTP API. Preserve the job for manual reconciliation.
 				return nil, 0, job.UpstreamJobID, fmt.Errorf("native video receipt is unavailable in Gateway mode")
+			}
+			if vertexVideo {
+				return s.executeTenantVertexVeo(ctx, store, job, payload)
 			}
 			return executeTenantVideo(ctx, handler, store, job, payload)
 		}
@@ -160,7 +169,7 @@ func (s *Server) setupTenantClientRoutes() error {
 			return m.Kind == "video" && action == "generate" && m.PricingUnit == "request" && s.tenantMuseVideoPlugin() != nil
 		}
 		if m.Kind == "video" {
-			return action == "generate" && s.gatewayCore == nil && tenantVideoEndpointSupportsModel(m.Provider, m.UpstreamModel)
+			return action == "generate" && s.tenantVideoRouteAvailable(context.Background(), m.Provider, m.UpstreamModel)
 		}
 		return m.Kind == "image" && action == "edit" && tenantImageEndpointSupportsModel(m.UpstreamModel)
 	}
@@ -257,8 +266,15 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "Bản thử cổng ra hiện hỗ trợ Muse Video cho tác vụ video của khách hàng."})
 				return
 			}
-			if request.Models[i].Kind == "video" && !tenantVideoEndpointSupportsModel(provider, request.Models[i].UpstreamModel) {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "Model này chưa hỗ trợ tạo video bằng khóa khách hàng. Hãy chọn model Grok Imagine Video đã tích hợp."})
+			if tenantcli.IsVertexVeoModel(request.Models[i].UpstreamModel) {
+				if request.Models[i].Kind != "video" || s.vertexVeoCredential(c.Request.Context(), request.Models[i].UpstreamModel, "") == nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "Veo cần tài khoản dịch vụ Vertex AI đã đăng ký model video này."})
+					return
+				}
+				provider = "vertex"
+			}
+			if request.Models[i].Kind == "video" && !s.tenantVideoRouteAvailable(c.Request.Context(), provider, request.Models[i].UpstreamModel) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Model này chưa hỗ trợ tạo video bằng khóa khách hàng. Hãy chọn Grok Imagine Video hoặc Veo đã cấu hình Vertex AI."})
 				return
 			}
 			request.Models[i].Provider = provider
@@ -354,7 +370,15 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			}
 			seen[id] = true
 			provider, _ := item["owned_by"].(string)
-			items = append(items, gin.H{"id": id, "provider": provider, "image_generation": tenantImageEndpointSupportsModel(id), "video_generation": openai.SupportsVideoGeneration(id), "tenant_video_generation": s.gatewayCore == nil && tenantVideoEndpointSupportsModel(provider, id)})
+			if tenantcli.IsVertexVeoModel(id) {
+				if s.vertexVeoCredential(c.Request.Context(), id, "") == nil {
+					continue
+				}
+				provider = "vertex"
+			}
+			items = append(items, gin.H{"id": id, "provider": provider, "image_generation": tenantImageEndpointSupportsModel(id),
+				"video_generation":        openai.SupportsVideoGeneration(id) || provider == "vertex" && tenantcli.IsVertexVeoModel(id),
+				"tenant_video_generation": s.tenantVideoRouteAvailable(c.Request.Context(), provider, id)})
 		}
 		if s.tenantMuseVideoPlugin() != nil {
 			items = append(items, gin.H{"id": museVideoModel, "provider": museVideoProvider,

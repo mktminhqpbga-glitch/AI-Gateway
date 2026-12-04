@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -676,7 +677,8 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 				}
 			}
 		}
-		if settingsKind(m) != noMediaSettings {
+		mediaSettings := settingsKind(m)
+		if mediaSettings != noMediaSettings {
 			if err := normalizeTenantMediaSettings(m, payload); err != nil {
 				return err
 			}
@@ -703,7 +705,9 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 			}
 			var refs []string
 			limit := 20
-			if kind == "video" {
+			if mediaSettings == veoVideoSettings {
+				limit = 1
+			} else if kind == "video" {
 				limit = 7
 			}
 			if json.Unmarshal(raw, &refs) != nil || len(refs) == 0 || len(refs) > limit {
@@ -715,6 +719,9 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 				if err != nil || item.UserID != currentUser.ID || item.KeyID != currentKey.ID ||
 					!strings.HasPrefix(item.MIME, "image/") {
 					return ErrInvalid
+				}
+				if mediaSettings == veoVideoSettings && item.MIME != "image/png" && item.MIME != "image/jpeg" {
+					return fmt.Errorf("%w: Veo chỉ hỗ trợ ảnh đầu vào PNG hoặc JPEG", ErrInvalid)
 				}
 				total += item.Size
 				if total > MaxMediaReferenceBytes {

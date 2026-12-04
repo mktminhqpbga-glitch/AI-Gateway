@@ -17,6 +17,7 @@ const (
 	grokImageSettings
 	grokVideoSettings
 	museVideoSettings
+	veoVideoSettings
 )
 
 var (
@@ -25,9 +26,20 @@ var (
 	imageQualities   = []string{"low", "medium", "high"}
 	grokImageRatios  = []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "20:9", "9:20"}
 	grokVideoRatios  = []string{"16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3"}
+	veoVideoRatios   = []string{"16:9", "9:16"}
+	veoVideoSeconds  = []int{4, 6, 8}
 	museVideoRatios  = []string{"16:9", "9:16", "1:1"}
 	videoResolutions = []string{"480p", "720p", "1080p"}
 )
+
+func IsVertexVeoModel(model string) bool {
+	switch model {
+	case "veo-3.1-generate-001", "veo-3.1-fast-generate-001":
+		return true
+	default:
+		return false
+	}
+}
 
 func settingsKind(model Model) mediaSettingsKind {
 	upstream := strings.ToLower(strings.TrimSpace(model.UpstreamModel))
@@ -41,6 +53,9 @@ func settingsKind(model Model) mediaSettingsKind {
 			return grokImageSettings
 		}
 	case "video":
+		if model.Provider == "vertex" && IsVertexVeoModel(model.UpstreamModel) {
+			return veoVideoSettings
+		}
 		if model.Provider == "muse-web" && upstream == "muse-web-video" {
 			return museVideoSettings
 		}
@@ -70,6 +85,23 @@ func tenantMediaModelInfo(model Model) map[string]any {
 				{"duration": durations, "resolution": videoResolutions[:2], "ratio": grokVideoRatios},
 			}}
 		}
+	case veoVideoSettings:
+		durations := veoDurations(model)
+		if len(durations) == 0 {
+			return nil
+		}
+		short := durations
+		options := make([]map[string]any, 0, 2)
+		if durations[len(durations)-1] == 8 {
+			short = durations[:len(durations)-1]
+		}
+		if len(short) > 0 {
+			options = append(options, map[string]any{"duration": short, "resolution": []string{"720p"}, "ratio": veoVideoRatios})
+		}
+		if len(short) != len(durations) {
+			options = append(options, map[string]any{"duration": []int{8}, "resolution": []string{"720p", "1080p"}, "ratio": veoVideoRatios})
+		}
+		return map[string]any{"durationResolutionMap": options}
 	case museVideoSettings:
 		seconds := make([]string, 0, 15)
 		for _, n := range videoDurations(model) {
@@ -98,6 +130,16 @@ func videoDurations(model Model) []int {
 		values = append(values, n)
 	}
 	return values
+}
+
+func veoDurations(model Model) []int {
+	maxSeconds := videoDurationLimit(model)
+	for index, seconds := range veoVideoSeconds {
+		if seconds > maxSeconds {
+			return veoVideoSeconds[:index]
+		}
+	}
+	return veoVideoSeconds
 }
 
 func videoDurationLimit(model Model) int {
@@ -149,7 +191,7 @@ func normalizeTenantMediaSettings(model Model, payload map[string]json.RawMessag
 	switch kind {
 	case gptImageSettings, grokImageSettings:
 		return normalizeImageSettings(payload, kind)
-	case grokVideoSettings, museVideoSettings:
+	case grokVideoSettings, museVideoSettings, veoVideoSettings:
 		return normalizeVideoSettings(payload, model, kind)
 	}
 	return nil
@@ -234,8 +276,11 @@ func normalizeVideoSettings(payload map[string]json.RawMessage, model Model, kin
 		return err
 	}
 	ratios := grokVideoRatios
-	if kind == museVideoSettings {
+	switch kind {
+	case museVideoSettings:
 		ratios = museVideoRatios
+	case veoVideoSettings:
+		ratios = veoVideoRatios
 	}
 	if ratio != "" && !slices.Contains(ratios, ratio) {
 		return fmt.Errorf("%w: tỷ lệ video phải thuộc %s", ErrInvalid, strings.Join(ratios, ", "))
@@ -253,8 +298,12 @@ func normalizeVideoSettings(payload map[string]json.RawMessage, model Model, kin
 	} else if quality != "" && resolution != quality {
 		return fmt.Errorf("%w: quality và resolution yêu cầu hai độ phân giải khác nhau", ErrInvalid)
 	}
-	if resolution != "" && !slices.Contains(videoResolutions, resolution) {
-		return fmt.Errorf("%w: độ phân giải video phải là 480p, 720p hoặc 1080p", ErrInvalid)
+	resolutions := videoResolutions
+	if kind == veoVideoSettings {
+		resolutions = videoResolutions[1:]
+	}
+	if resolution != "" && !slices.Contains(resolutions, resolution) {
+		return fmt.Errorf("%w: độ phân giải video phải thuộc %s", ErrInvalid, strings.Join(resolutions, ", "))
 	}
 	setMediaText(payload, "aspect_ratio", ratio)
 	setMediaText(payload, "resolution", resolution)
@@ -279,6 +328,21 @@ func normalizeVideoSettings(payload map[string]json.RawMessage, model Model, kin
 			return fmt.Errorf("%w: seconds và duration yêu cầu hai thời lượng khác nhau", ErrInvalid)
 		}
 		seconds = value
+	}
+	if kind == veoVideoSettings {
+		durations := veoDurations(model)
+		if len(durations) == 0 {
+			return fmt.Errorf("%w: Veo yêu cầu thời lượng tối thiểu 4 giây", ErrInvalid)
+		}
+		if seconds == 0 {
+			seconds = durations[len(durations)-1]
+		}
+		if !slices.Contains(durations, seconds) {
+			return fmt.Errorf("%w: thời lượng Veo phải thuộc %v giây", ErrInvalid, durations)
+		}
+		if resolution == "1080p" && seconds != 8 {
+			return fmt.Errorf("%w: Veo 1080p yêu cầu 8 giây", ErrInvalid)
+		}
 	}
 	if seconds != 0 {
 		payload["seconds"] = json.RawMessage(strconv.Itoa(seconds))

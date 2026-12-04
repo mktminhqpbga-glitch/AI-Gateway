@@ -555,7 +555,7 @@ export function TenantAccountsPanel({
                       .filter((model) => {
                         if (kind === 'image') return model.image_generation;
                         if (kind === 'video') return model.tenant_video_generation;
-                        return true;
+                        return !model.tenant_video_generation;
                       })
                       .map((model) => (
                         <option key={model.id} value={model.id}>
