@@ -145,8 +145,23 @@ Open `http://localhost:5173` and connect to your backend instance.
 
 Issues and PRs are welcome. Include reproduction steps, backend and UI versions, screenshots for UI changes, and verification results. See [AGENTS.md](AGENTS.md) for repository conventions.
 
-<a id="bat-cap-nhat-tu-web"></a>
+### Thử nghiệm AI Agent
 
+Mở **AI Agent** trong thanh bên và nhập khóa API từ **Khách hàng & API**. Chọn
+các model đã cấp quyền cho khóa và tạo phòng. Lịch sử phòng được giữ khi trang
+AI Agent còn mở. Gateway lưu từng tác vụ trong **Kho tác vụ**.
+
+- **Làm video quảng cáo** chuyển video mẫu qua Gemini, bản phân tích qua GPT và
+  kịch bản qua Claude. Duyệt hoặc chỉnh kịch bản trước khi gửi yêu cầu video.
+  Khi tác vụ hoàn tất, tải MP4 từ cuộc trò chuyện.
+- **Để AI điều phối phân công** lập tối đa sáu bước. Có thể gọi trực tiếp
+  bằng `@Gemini`, `@GPT` hoặc `@Claude`. Nút **Dừng** ngăn các bước tiếp theo
+  và yêu cầu hủy những tác vụ còn trong hàng đợi.
+- Để chọn `muse-web-video`, cấu hình [worker Muse Video](plugins/muse-video/README.md)
+  và cấp quyền cho khóa khách hàng. Quy trình cũng dùng được các model video
+  khác mà Gateway công bố cho khóa đó.
+
+<a id="bat-cap-nhat-tu-web"></a>
 ### Bật cập nhật từ web trên Mac hoặc Linux
 
 Nếu trang **Hệ thống** hiện `dev` hoặc `source-…` và yêu cầu bật trình giám sát, hãy chuyển sang cách chạy dưới đây một lần. Chuẩn bị Git, Python 3 và Bun. Dừng tiến trình AI-Gateway cũ đang giữ cổng trước khi chạy lệnh. Từ thư mục repo đang chứa `runtime/config.yaml`:

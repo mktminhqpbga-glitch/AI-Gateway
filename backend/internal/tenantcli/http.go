@@ -68,6 +68,10 @@ func sendError(c *gin.Context, err error) {
 	c.Header("Cache-Control", "no-store")
 	c.AbortWithStatusJSON(code, gin.H{"error": gin.H{"message": message}})
 }
+
+const maxTenantJSONBytes = defaultRequestBytes
+const MaxTenantVideoChatJSONBytes = maxChatRequestBytes
+
 func bodyJSON(c *gin.Context, target any) bool {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, defaultRequestBytes)
 	if c.Request.ContentLength > defaultRequestBytes {

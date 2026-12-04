@@ -93,7 +93,10 @@ func (s *Server) setupTenantClientRoutes() error {
 			return nil, 0, "", err
 		}
 		maxBody := 1024 * 1024
-		if job.Action == "edit" {
+		if job.Kind == "text" && job.Action == "generate" {
+			// Store.Submit validates and bounds chat attachments before queueing.
+			maxBody = tenantcli.MaxTenantVideoChatJSONBytes + 64*1024
+		} else if job.Action == "edit" {
 			maxBody = 30 * 1024 * 1024
 		}
 		// Large chat inputs have already been bounded and validated by Store.Submit.
