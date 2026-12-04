@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -51,8 +52,8 @@ var (
 // init initializes the shared logger setup.
 func init() {
 	logging.SetupBaseLogger()
-	buildinfo.Version = Version
-	buildinfo.Commit = Commit
+	info, _ := debug.ReadBuildInfo()
+	buildinfo.Version, buildinfo.Commit = buildinfo.Resolve(Version, Commit, info)
 	buildinfo.BuildDate = BuildDate
 }
 

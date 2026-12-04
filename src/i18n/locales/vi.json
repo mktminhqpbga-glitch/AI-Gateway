@@ -2078,6 +2078,8 @@
     "source_update_reload_panel": "Tải lại giao diện",
     "source_update_panel_outdated": "Giao diện đang mở thuộc bản cũ. Hãy tải lại để dùng giao diện của bản đang chạy.",
     "source_update_check_unavailable": "Chưa đọc được trạng thái cập nhật của bản chạy theo nhánh này.",
+    "source_update_setup_required": "Bản này cần chạy qua trình giám sát để cập nhật. Mở hướng dẫn để bật cập nhật trên web.",
+    "source_update_setup_guide": "Hướng dẫn bật cập nhật",
     "source_update_failed": "Cập nhật thất bại. Hãy thử lại.",
     "source_update_source_unavailable": "Không tải được bản cập nhật từ nhánh {{branch}}.",
     "source_update_non_fast_forward": "Nhánh {{branch}} không nối tiếp bản đang chạy. Cập nhật đã bị chặn.",

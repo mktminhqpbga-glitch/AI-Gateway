@@ -339,7 +339,7 @@ export function SystemPage() {
         return;
       }
       if (isSourceBuildVersion(auth.serverVersion)) {
-        showNotification(t('system_info.source_update_check_unavailable'), 'warning');
+        showNotification(t('system_info.source_update_setup_required'), 'warning');
         return;
       }
       const data = await versionApi.checkLatest();
@@ -446,6 +446,7 @@ export function SystemPage() {
                 key={auth.apiBase}
                 apiBase={auth.apiBase}
                 appVersion={appVersion}
+                serverVersion={auth.serverVersion}
               />
             </div>
 

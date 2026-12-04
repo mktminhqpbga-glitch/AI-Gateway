@@ -2133,6 +2133,8 @@
     "source_update_reload_panel": "관리 화면 다시 불러오기",
     "source_update_panel_outdated": "이 관리 화면은 이전 빌드의 화면입니다. 실행 중인 버전을 사용하려면 다시 불러오세요.",
     "source_update_check_unavailable": "이 소스 빌드의 업데이트 상태를 확인할 수 없습니다.",
+    "source_update_setup_required": "이 빌드를 업데이트하려면 로컬 업데이트 관리자가 필요합니다. 설정 안내를 열어 업데이트를 활성화하세요.",
+    "source_update_setup_guide": "업데이트 설정 안내",
     "source_update_failed": "업데이트를 적용하지 못했습니다. 다시 시도하세요.",
     "source_update_source_unavailable": "{{branch}} 브랜치에서 업데이트를 가져오지 못했습니다.",
     "source_update_non_fast_forward": "{{branch}} 브랜치가 실행 중인 커밋의 후속 버전이 아니므로 업데이트가 차단되었습니다.",

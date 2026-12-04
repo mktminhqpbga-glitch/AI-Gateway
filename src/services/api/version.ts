@@ -19,7 +19,7 @@ export type SourceUpdateStatus = {
 
 export const isSourceCommit = (value?: string) => /^[a-f0-9]{40}$/.test(value ?? '');
 export const isSourceBuildVersion = (value?: string | null) =>
-  /^(?:[\w./-]+-)?[a-f0-9]{7,40}$/i.test(value ?? '');
+  /^(?:dev|(?:[\w./-]+-)?[a-f0-9]{7,40}(?:-dirty)?)$/i.test(value?.trim() ?? '');
 
 export function panelNeedsReload(version: string, commit?: string): boolean {
   return (

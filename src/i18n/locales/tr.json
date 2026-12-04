@@ -2133,6 +2133,8 @@
     "source_update_reload_panel": "Yönetim panelini yeniden yükle",
     "source_update_panel_outdated": "Açık yönetim paneli eski derlemeden. Çalışan sürümü kullanmak için yeniden yükleyin.",
     "source_update_check_unavailable": "Bu kaynak derlemesinin güncelleme durumu okunamadı.",
+    "source_update_setup_required": "Bu derleme yerel güncelleme yöneticisi gerektirir. Güncellemeleri etkinleştirmek için kurulum kılavuzunu açın.",
+    "source_update_setup_guide": "Güncellemeleri ayarla",
     "source_update_failed": "Güncelleme uygulanamadı. Tekrar deneyin.",
     "source_update_source_unavailable": "{{branch}} dalından güncelleme alınamadı.",
     "source_update_non_fast_forward": "{{branch}} dalı çalışan commit’in devamı değil. Güncelleme engellendi.",

@@ -1,18 +1,28 @@
 #!/usr/bin/env bash
-# Run the local Cloud deployment and apply explicitly requested source updates.
+# Run AI-Gateway on macOS or Linux and apply updates requested in the panel.
 set -euo pipefail
 umask 077
 
-if [[ $# != 4 ]]; then
-  echo 'Usage: cloud-supervise.sh REPO TOOLS_DIR RUNTIME_DIR CONFIG_FILE' >&2
+default_branch=
+if [[ $# == 0 ]]; then
+  root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+  set -- "$root" "$root/runtime/update-tools" "$root/runtime" "$root/runtime/config.yaml"
+  default_branch=work
+elif [[ $# != 4 ]]; then
+  echo 'Usage: cloud-supervise.sh [REPO TOOLS_DIR RUNTIME_DIR CONFIG_FILE]' >&2
   exit 2
 fi
-repo=$(realpath "$1")
-tools_dir=$(realpath "$2")
-runtime=$(realpath "$3")
-config=$(realpath "$4")
+if ! command -v python3 >/dev/null || [[ ! -f "$4" ]]; then
+  echo 'Python 3 and the existing AI-Gateway config file are required.' >&2
+  exit 2
+fi
+mkdir -p "$2"
+repo=$(cd "$1" && pwd -P)
+tools_dir=$(cd "$2" && pwd -P)
+runtime=$(cd "$3" && pwd -P)
+config=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve())' "$4")
 origin=https://github.com/mktminhqpbga-glitch/AI-Gateway.git
-branch=${AI_GATEWAY_UPDATE_BRANCH:-}
+branch=${AI_GATEWAY_UPDATE_BRANCH:-$default_branch}
 if [[ -z "$branch" ]]; then
   branch=$(git -C "$repo" symbolic-ref --quiet --short HEAD) || branch=main
 fi
@@ -27,7 +37,18 @@ if [[ ! "$port" =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
   exit 2
 fi
 base_url="http://127.0.0.1:$port"
-go_binary=$(printf '%s\n' "$tools_dir"/go-*/go/bin/go | sort -V | tail -n 1)
+go_binary=$(python3 - "$tools_dir" <<'PY'
+import os, re, sys
+from pathlib import Path
+installed = []
+for binary in Path(sys.argv[1]).glob("go-*/go/bin/go"):
+    match = re.fullmatch(r"go-(\d+)\.(\d+)\.(\d+)", binary.parents[2].name)
+    if match and os.access(binary, os.X_OK):
+        installed.append((tuple(map(int, match.groups())), binary))
+if installed:
+    print(max(installed)[1])
+PY
+)
 if [[ -x "$go_binary" ]]; then
   PATH="$(dirname "$go_binary"):$PATH"
 fi
@@ -35,14 +56,21 @@ export PATH="$tools_dir/bin:$PATH"
 export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}" GOMODCACHE="$tools_dir/go-mod" GOCACHE="$tools_dir/go-cache" GOPATH="$tools_dir/go-work"
 export BUN_INSTALL_CACHE_DIR="$tools_dir/bun-cache" XDG_CONFIG_HOME="$tools_dir/bun-config"
 export AI_GATEWAY_UPDATE_DIR="$runtime/update"
+if [[ -z "${MANAGEMENT_PASSWORD:-}" && -s "$runtime/management-key.txt" ]]; then
+  MANAGEMENT_PASSWORD=$(<"$runtime/management-key.txt")
+  export MANAGEMENT_PASSWORD
+fi
 install -d -m 700 "$AI_GATEWAY_UPDATE_DIR"
 exec 9>"$AI_GATEWAY_UPDATE_DIR/lock"
-flock -n 9
+if ! python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 9>&9; then
+  echo 'Another AI-Gateway supervisor already owns this runtime.' >&2
+  exit 1
+fi
 rm -f "$AI_GATEWAY_UPDATE_DIR/request"
-current=$(git -C "$repo" rev-parse HEAD)
+current=
 latest=
-binary="$tools_dir/bin/cli-proxy-api"
-panel="$repo/dist/index.html"
+binary=
+panel=
 child=
 active_stage=
 stage=
@@ -76,9 +104,10 @@ trap 'exit 0' INT TERM
 trap 'stop_child; rm -f "$AI_GATEWAY_UPDATE_DIR/status.json" "$AI_GATEWAY_UPDATE_DIR/request"' EXIT
 
 start_child() {
-  local executable=$1 html=$2
-  install -m 600 "$html" "$runtime/static/management.html" || return 1
-  (cd "$runtime" && exec env MANAGEMENT_STATIC_PATH="$runtime/static" "$executable" -config "$config") 9>&- &
+  local executable=$1 html=$2 managed_html
+  managed_html="${html%/*}/management.html"
+  install -m 600 "$html" "$managed_html" || return 1
+  (cd "$runtime" && exec env MANAGEMENT_STATIC_PATH="$managed_html" "$executable" -config "$config") 9>&- &
   child=$!
   for ((attempt=0; attempt<40; attempt++)); do
     kill -0 "$child" 2>/dev/null || return 1
@@ -91,25 +120,42 @@ start_child() {
   return 1
 }
 
+with_deadline() {
+  python3 - "$@" <<'PY'
+import os, signal, subprocess, sys
+child = subprocess.Popen(sys.argv[2:], start_new_session=True, stdin=subprocess.DEVNULL)
+try:
+    sys.exit(child.wait(timeout=int(sys.argv[1])))
+except subprocess.TimeoutExpired:
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    child.wait()
+    sys.exit(124)
+PY
+}
+
 remote_tip() {
   local target
-  target=$(timeout 15s git -C "$repo" ls-remote --exit-code "$origin" "$ref" | cut -f1) || return 1
+  target=$(with_deadline 15 git -C "$repo" ls-remote --exit-code "$origin" "$ref" | cut -f1) || return 1
   [[ "$target" =~ ^[a-f0-9]{40}$ ]] || return 1
   printf '%s\n' "$target"
+}
+
+fetch_target() {
+  local target=$1
+  if ! git -C "$repo" cat-file -e "$target^{commit}" 2>/dev/null; then
+    with_deadline 30 git -C "$repo" fetch --quiet --no-tags --no-write-fetch-head "$origin" "$ref" \
+      > "$AI_GATEWAY_UPDATE_DIR/source.log" 2>&1 || return 1
+  fi
+  git -C "$repo" cat-file -e "$target^{commit}" 2>/dev/null
 }
 
 refresh_latest() {
   local target
   latest=
-  if ! target=$(remote_tip); then
-    state=blocked
-    reason=source_unavailable
-  elif ! git -C "$repo" cat-file -e "$target^{commit}" 2>/dev/null &&
-       ! timeout 30s git -C "$repo" fetch --quiet --no-tags --no-write-fetch-head "$origin" "$ref" \
-         > "$AI_GATEWAY_UPDATE_DIR/source.log" 2>&1; then
-    state=blocked
-    reason=source_unavailable
-  elif ! git -C "$repo" cat-file -e "$target^{commit}" 2>/dev/null; then
+  if ! target=$(remote_tip) || ! fetch_target "$target"; then
     state=blocked
     reason=source_unavailable
   elif ! git -C "$repo" merge-base --is-ancestor "$current" "$target"; then
@@ -136,8 +182,57 @@ build_candidate() {
       -o "$stage/cli-proxy-api" ./cmd/server)
 }
 
+record_active_stage() {
+  local commit=$1
+  printf '%s %s\n' "$commit" "${stage##*/}" > "$AI_GATEWAY_UPDATE_DIR/active.tmp"
+  mv "$AI_GATEWAY_UPDATE_DIR/active.tmp" "$AI_GATEWAY_UPDATE_DIR/active"
+  [[ -z "$active_stage" ]] || rm -rf "$active_stage"
+  active_stage=$stage
+  binary="$stage/cli-proxy-api"
+  panel="$stage/dist/index.html"
+  current=$commit
+}
+
+# Avoid touching any unowned process already listening on the runtime port.
+python3 - "$port" <<'PY'
+import socket, sys
+with socket.socket() as check:
+    check.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        check.bind(("127.0.0.1", int(sys.argv[1])))
+        check.listen(1)
+    except OSError as error:
+        sys.exit(f"Cannot start AI-Gateway on port {sys.argv[1]}: {error}. Stop the previous service first.")
+PY
+
+if [[ -z "$active_stage" ]]; then
+  if ! target=$(remote_tip) || ! fetch_target "$target"; then
+    printf 'Could not load the AI-Gateway branch %s from GitHub.\n' "$branch" >&2
+    exit 1
+  fi
+  stage=$(mktemp -d "$runtime/candidate.XXXXXX")
+  printf 'Building AI-Gateway %s-%s. Build log: %s/build.log\n' "$branch" "${target:0:7}" "$AI_GATEWAY_UPDATE_DIR"
+  if ! build_candidate "$target" > "$AI_GATEWAY_UPDATE_DIR/build.log" 2>&1; then
+    rm -rf "$stage"
+    echo 'Build failed. See the build log above.' >&2
+    exit 1
+  fi
+  state=restarting
+  latest=$target
+  publish
+  if ! start_child "$stage/cli-proxy-api" "$stage/dist/index.html"; then
+    stop_child
+    rm -rf "$stage"
+    echo 'AI-Gateway failed to start. Check the original config and runtime port.' >&2
+    exit 1
+  fi
+  record_active_stage "$target"
+  state=idle
+else
+  publish
+  start_child "$binary" "$panel"
+fi
 publish
-start_child "$binary" "$panel"
 next_check=0
 while kill -0 "$child" 2>/dev/null; do
   if (( SECONDS >= next_check )); then
@@ -166,13 +261,7 @@ while kill -0 "$child" 2>/dev/null; do
       publish
       stop_child
       if start_child "$stage/cli-proxy-api" "$stage/dist/index.html"; then
-        printf '%s %s\n' "$target" "${stage##*/}" > "$AI_GATEWAY_UPDATE_DIR/active.tmp"
-        mv "$AI_GATEWAY_UPDATE_DIR/active.tmp" "$AI_GATEWAY_UPDATE_DIR/active"
-        [[ -z "$active_stage" ]] || rm -rf "$active_stage"
-        active_stage=$stage
-        binary="$stage/cli-proxy-api"
-        panel="$stage/dist/index.html"
-        current=$target
+        record_active_stage "$target"
         state=idle
       else
         stop_child

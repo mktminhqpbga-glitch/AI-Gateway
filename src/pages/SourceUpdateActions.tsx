@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
 import {
+  isSourceBuildVersion,
   isSourceCommit,
   panelNeedsReload,
   sourceUpdateProgress,
@@ -25,14 +26,17 @@ function localPanelURL(apiBase: string, commit: string): URL | undefined {
 export function SourceUpdateActions({
   apiBase,
   appVersion,
+  serverVersion,
 }: {
   apiBase: string;
   appVersion: string;
+  serverVersion?: string | null;
 }) {
   const { t } = useTranslation();
   const [status, setStatus] = useState<SourceUpdateStatus>();
   const [pending, setPending] = useState<{ commit: string; requestedAt: number }>();
   const [error, setError] = useState(false);
+  const [unmanaged, setUnmanaged] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -42,6 +46,7 @@ export function SourceUpdateActions({
       try {
         const next = await versionApi.sourceUpdate();
         if (!active) return;
+        setUnmanaged(false);
         setStatus(next);
         setPending((request) => {
           if (
@@ -69,7 +74,10 @@ export function SourceUpdateActions({
         if (!settledCommit || next.state === 'idle') settledCommit = next.current;
         timer = setTimeout(() => void refresh(), 2500);
       } catch (failure) {
-        if ((failure as { status?: number }).status === 404 && !settledCommit) return;
+        if ((failure as { status?: number }).status === 404 && !settledCommit) {
+          if (active) setUnmanaged(true);
+          return;
+        }
         if (active) timer = setTimeout(() => void refresh(), 5000);
       }
     };
@@ -111,6 +119,16 @@ export function SourceUpdateActions({
 
   return (
     <div>
+      {unmanaged && isSourceBuildVersion(serverVersion) && (
+        <a
+          className="btn btn-ghost btn-sm"
+          href={`${repository}/blob/work/README.md#bat-cap-nhat-tu-web`}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {t('system_info.source_update_setup_guide')}
+        </a>
+      )}
       {isSourceCommit(current) && (
         <a
           className="btn btn-ghost btn-sm"

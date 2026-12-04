@@ -145,7 +145,19 @@ Open `http://localhost:5173` and connect to your backend instance.
 
 Issues and PRs are welcome. Include reproduction steps, backend and UI versions, screenshots for UI changes, and verification results. See [AGENTS.md](AGENTS.md) for repository conventions.
 
-### Cập nhật và khởi động lại trên Codex Cloud
+<a id="bat-cap-nhat-tu-web"></a>
+
+### Bật cập nhật từ web trên Mac hoặc Linux
+
+Nếu trang **Hệ thống** hiện `dev` hoặc `source-…` và yêu cầu bật trình giám sát, hãy chuyển sang cách chạy dưới đây một lần. Chuẩn bị Git, Python 3, Bun và Go 1.26.11 trở lên. Dừng tiến trình AI-Gateway cũ đang giữ cổng trước khi chạy lệnh. Từ thư mục repo đang chứa `runtime/config.yaml`:
+
+```bash
+git fetch --no-tags origin refs/heads/work &&
+  git show FETCH_HEAD:scripts/cloud-supervise.sh > runtime/cloud-supervise.sh &&
+  bash runtime/cloud-supervise.sh
+```
+
+Trình giám sát build bản `work` từ GitHub và chạy với cùng `runtime/config.yaml`. Nếu có `runtime/management-key.txt`, trình giám sát dùng khóa đó khi `MANAGEMENT_PASSWORD` chưa được đặt. Giữ Terminal chạy trình giám sát. Khi thấy phiên bản `work-…` trên trang **Hệ thống**, các lần cập nhật tiếp theo dùng nút **Cập nhật và khởi động lại**.
 
 Trong trang **Hệ thống**, **So sánh phiên bản** mở diff giữa bản đang chạy và
 nhánh cập nhật của AI-Gateway. Trình giám sát theo dõi nhánh của checkout, hoặc
@@ -170,13 +182,13 @@ AI_GATEWAY_UPDATE_BRANCH=work bash "$runtime/cloud-supervise.sh" \
   "$repo" "$tools" "$runtime" "$runtime/config.yaml"
 ```
 
-Runtime phải là thư mục riêng có thư mục con `static`. Backend lắng nghe
+Runtime phải là thư mục riêng có tệp cấu hình hiện có. Backend lắng nghe
 `127.0.0.1:8317` theo mặc định. Nếu dùng cổng khác trong cấu hình, đặt
 `AI_GATEWAY_UPDATE_PORT` tương ứng khi khởi động trình giám sát. Trình giám sát build ứng viên
 trong runtime, kiểm tra `/healthz` và bản HTML trước khi ghi nhận commit đang
 chạy, và khởi động lại bản trước nếu ứng viên không lên. Nhật ký build ở
 `update/build.log` trong runtime. Checkout Git và dữ liệu tenant được giữ ở chỗ
-cũ.
+cũ. Mỗi bản quản lý phục vụ giao diện từ thư mục build của chính nó.
 
 Các bản build backend cần Go 1.26.11 trở lên. Trình giám sát mới chọn bản Go mới nhất trong thư mục `tools/go-*/go/bin` và dùng cơ chế chọn toolchain tự động khi cần. Nếu trình giám sát cũ vẫn ghim Go 1.26.10 với `GOTOOLCHAIN=local`, tải và khởi động lại script theo bước trên trước khi bấm cập nhật.
 
