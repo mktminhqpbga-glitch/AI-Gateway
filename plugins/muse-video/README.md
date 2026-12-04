@@ -4,7 +4,11 @@ AI-Gateway sends jobs for the tenant model `muse-web-video` to this standalone w
 
 ## Start the worker on Mac or Linux
 
-From the AI-Gateway repository, run the following in a Terminal opened on the desktop of the machine running AI-Gateway. Use the config file the running Gateway uses. The account dialog displays a copyable command with that path when setup is needed. This requires Python 3.10 or later.
+In the local AI-Gateway management panel, select **OAuth → Add Muse Video account → Open Muse Web login**. AI-Gateway starts the worker from the installed repository, then opens Muse for sign-in. The split deployment offers the same button at `/management/muse/`. This requires Python 3.10 or later and a desktop session on the worker machine. On Mac, the launcher can use an installed Google Chrome or Chromium. Otherwise it installs Playwright Chromium during first-time setup.
+
+The managed worker reuses its saved local port when available and picks a free port if another app owns it. The worker continues running through a Gateway restart, and Gateway starts it again if needed. Its browser profile, job history, pairing token and startup log (`worker-start.log`) are stored in `muse-video/` beside the active config.
+
+To start the worker manually, run the following from the repository in a Terminal on the worker's desktop. Use the same config file as the running Gateway.
 
 ```bash
 python3 plugins/muse-video/start.py /path/to/ai-gateway/config.yaml
@@ -12,7 +16,7 @@ python3 plugins/muse-video/start.py /path/to/ai-gateway/config.yaml
 
 The launcher prepares a private Python environment and uses the installed Chromium or sets up Playwright Chromium. To choose an existing Chrome or Chromium executable, add `--chromium /path/to/executable`. Keep the Terminal open while using Muse. Running the command again reuses the installed dependencies and session profile.
 
-The worker creates a private pairing token in `muse-video/` next to the config file and listens on `127.0.0.1:8765`. AI-Gateway detects the token while running. The account dialog refreshes automatically and offers **Open Muse Web login** when the worker is ready to open a window.
+The manual launcher uses `127.0.0.1:8765` by default. The account dialog refreshes automatically and offers **Open Muse Web login** when the worker is ready to open a window.
 
 For deployments that already set `MUSE_VIDEO_PLUGIN_URL` and `MUSE_VIDEO_PLUGIN_TOKEN`, those settings take precedence. Start the worker with the matching `MUSE_VIDEO_PLUGIN_TOKEN` and its existing `--state` directory if that deployment stores its profile elsewhere.
 

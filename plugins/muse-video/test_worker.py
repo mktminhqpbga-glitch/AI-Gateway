@@ -15,7 +15,7 @@ from playwright.sync_api import sync_playwright
 
 from browser import SESSION_URL, SITE, MuseSessionError, create_video, launch, verify_session
 from browser_proxy import HTTPProxyRelay
-from worker import BrowserLogin, Jobs, ThreadingHTTPServer, load_browser_proxy, local_plugin_token, worker_http_handler
+from worker import BrowserLogin, Jobs, ThreadingHTTPServer, load_browser_proxy, local_plugin_token, open_worker_listener, worker_http_handler
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6ioAAAAASUVORK5CYII=")
 REFERENCE = "data:image/png;base64," + base64.b64encode(PNG).decode()
@@ -25,6 +25,23 @@ SECOND_ID = "b" * 32
 
 
 class WorkerTests(unittest.TestCase):
+    def test_managed_listener_reuses_a_free_port_after_conflict(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            port_path = state / "plugin.port"
+            handler = worker_http_handler(Jobs(state), "test-muse-worker-token-long")
+            with ThreadingHTTPServer(("127.0.0.1", 0), handler) as occupied:
+                with self.assertRaises(OSError):
+                    open_worker_listener(handler, occupied.server_port, False, port_path)
+                with open_worker_listener(handler, occupied.server_port, True, port_path) as worker:
+                    self.assertEqual(worker.server_address[0], "127.0.0.1")
+                    self.assertNotEqual(worker.server_port, occupied.server_port)
+                    self.assertEqual(int(port_path.read_text()), worker.server_port)
+                    self.assertEqual(port_path.stat().st_mode & 0o777, 0o600)
+                    address = worker.server_address
+                with open_worker_listener(handler, occupied.server_port, True, port_path) as restarted:
+                    self.assertEqual(restarted.server_address, address)
+
     def test_recovery_distinguishes_not_submitted_and_ambiguous(self):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)

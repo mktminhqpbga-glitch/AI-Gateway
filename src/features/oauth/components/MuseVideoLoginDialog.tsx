@@ -25,10 +25,13 @@ type LoginState =
   | 'desktop_required'
   | 'unconfigured'
   | 'unavailable'
+  | 'worker_starting'
+  | 'worker_start_failed'
   | 'local_only';
 type LoginStatus = {
   state: LoginState;
   desktop_available?: boolean;
+  can_start_worker?: boolean;
   setup_config_path?: string;
 };
 
@@ -69,24 +72,27 @@ export function MuseVideoLoginDialog({ onClose }: { onClose: () => void }) {
   }, []);
 
   const state = status?.state;
-  const needsSetup = state === 'unconfigured' || state === 'unavailable';
+  const needsSetup =
+    state === 'unconfigured' || state === 'unavailable' || state === 'worker_start_failed';
+  const manualSetup = needsSetup && !status?.can_start_worker;
   const needsDesktop = state === 'desktop_required' || status?.desktop_available === false;
-  const configPath = needsSetup ? status?.setup_config_path : undefined;
+  const configPath = manualSetup ? status?.setup_config_path : undefined;
   const setupCommand = configPath
     ? `python3 plugins/muse-video/start.py '${configPath.replace(/'/g, "'\\''")}'`
     : null;
   const canStart =
     state !== undefined &&
     !needsDesktop &&
-    [
-      'idle',
-      'closed',
-      'failed',
-      'ready',
-      'needs_login',
-      'proxy_failed',
-      'session_unverified',
-    ].includes(state);
+    (status?.can_start_worker ||
+      [
+        'idle',
+        'closed',
+        'failed',
+        'ready',
+        'needs_login',
+        'proxy_failed',
+        'session_unverified',
+      ].includes(state));
   const start = async () => {
     if (starting || !canStart) return;
     revision.current++;
@@ -110,7 +116,9 @@ export function MuseVideoLoginDialog({ onClose }: { onClose: () => void }) {
     <Modal open title={t('muse_video_login.title')} width={500} onClose={onClose}>
       <div className={`${styles.view} ${styles.stack}`}>
         <p className={styles.statusText} role="status" aria-live="polite">
-          {t(`muse_video_login.${state ?? 'checking'}`)}
+          {t(
+            `muse_video_login.${status?.can_start_worker && state !== 'worker_start_failed' ? 'worker_available' : (state ?? 'checking')}`
+          )}
         </p>
         {needsDesktop && state !== 'desktop_required' && (
           <p className={styles.hint}>{t('muse_video_login.desktop_required')}</p>
@@ -125,7 +133,7 @@ export function MuseVideoLoginDialog({ onClose }: { onClose: () => void }) {
           </div>
         )}
         {requestFailed && <p role="alert">{t('muse_video_login.request_failed')}</p>}
-        {needsSetup || needsDesktop ? (
+        {manualSetup || needsDesktop ? (
           <a
             className="btn btn-primary"
             href={setupGuide}
@@ -138,7 +146,7 @@ export function MuseVideoLoginDialog({ onClose }: { onClose: () => void }) {
           <Button
             type="button"
             disabled={!canStart}
-            loading={starting}
+            loading={starting || state === 'worker_starting'}
             onClick={() => void start()}
           >
             {t('muse_video_login.open_browser')}

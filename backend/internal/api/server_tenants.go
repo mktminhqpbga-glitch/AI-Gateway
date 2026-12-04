@@ -51,7 +51,7 @@ func (s *Server) setupTenantClientRoutes() error {
 		payload["model"] = job.Snapshot.UpstreamModel
 		payload["stream"] = false
 		if job.Kind == "video" && job.Snapshot.Provider == museVideoProvider && job.Snapshot.UpstreamModel == museVideoModel {
-			return executeTenantMuseVideo(ctx, s.tenantMuseVideoPlugin(), store, job, payload)
+			return executeTenantMuseVideo(ctx, s.museWorkerForJob(ctx), store, job, payload)
 		}
 		vertexVideo := s.gatewayCore == nil && job.Kind == "video" && job.Snapshot.Provider == "vertex" && tenantcli.IsVertexVeoModel(job.Snapshot.UpstreamModel)
 		if vertexVideo && job.UpstreamJobID != "" {

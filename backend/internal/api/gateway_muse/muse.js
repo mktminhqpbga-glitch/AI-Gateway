@@ -18,12 +18,14 @@ const labels = {
   verifying: 'Đang kiểm tra phiên Muse.',
   unavailable: 'Chưa kết nối được worker Muse.',
   unconfigured: 'Hãy khởi động worker Muse trước để mở đăng nhập.',
+  worker_starting: 'Đang khởi động worker Muse Video. Lần đầu có thể mất vài phút.',
+  worker_start_failed: 'Khởi động worker Muse Video thất bại. Kiểm tra Python và tệp muse-video/worker-start.log.',
   desktop_required: 'Máy chạy worker cần phiên desktop để mở cửa sổ đăng nhập mới.',
   proxy_failed: 'Kiểm tra proxy dành cho worker rồi thử lại.',
   session_unverified: 'Chưa xác minh được phiên Muse. Hãy kiểm tra lại.',
   failed: 'Không mở được cửa sổ đăng nhập Muse.',
 };
-const waitingStates = new Set(['queued', 'opening', 'open', 'closed', 'verifying']);
+const waitingStates = new Set(['worker_starting', 'queued', 'opening', 'open', 'closed', 'verifying']);
 const actionableStates = new Set(['ready', 'idle', 'needs_login', 'failed', 'session_unverified']);
 let timer = 0;
 let operation = 0;
@@ -48,13 +50,15 @@ async function update(method) {
       return;
     }
     const result = await response.json();
-    const { state, desktop_available: desktop, setup_config_path: configPath } = result;
-    message.textContent = labels[state] || 'Chưa đọc được trạng thái Muse Video.';
+    const { state, desktop_available: desktop, setup_config_path: configPath, can_start_worker: canStart } = result;
+    message.textContent = canStart && (state === 'unconfigured' || state === 'unavailable')
+      ? 'Bấm Mở đăng nhập Muse Web để tự khởi động worker.'
+      : labels[state] || 'Chưa đọc được trạng thái Muse Video.';
     if (desktop === false && actionableStates.has(state)) {
       message.textContent += ' Mở đăng nhập mới cần phiên desktop trên máy chạy worker.';
     }
-    openButton.disabled = !actionableStates.has(state) || desktop === false;
-    if (typeof configPath === 'string' && configPath) {
+    openButton.disabled = !(canStart || actionableStates.has(state)) || desktop === false;
+    if (!canStart && typeof configPath === 'string' && configPath) {
       command.textContent = "python3 plugins/muse-video/start.py '" + configPath.replaceAll("'", "'\\''") + "'";
       setup.hidden = false;
     }

@@ -92,7 +92,8 @@ type Server struct {
 	// management handler
 	mgmt *managementHandlers.Handler
 	// tenantAPI is the optional in-process tenant management module.
-	tenantAPI *tenantcli.API
+	tenantAPI  *tenantcli.API
+	museWorker museWorkerStartup
 
 	// pluginHost owns dynamic plugin Management API route dispatch.
 	pluginHost *pluginhost.Host
@@ -379,6 +380,7 @@ func (s *Server) Start() error {
 	s.muxHTTPListener = httpListener
 	s.listenerMu.Unlock()
 
+	s.resumeMuseWorker()
 	httpErrCh := make(chan error, 1)
 	acceptErrCh := make(chan error, 1)
 

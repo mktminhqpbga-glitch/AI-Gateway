@@ -160,6 +160,9 @@ func NewGateway(options GatewayOptions) (*Gateway, error) {
 		defer release()
 		proxy.ServeHTTP(w, r)
 	})
+	if options.MuseVideo {
+		s.resumeMuseWorker()
+	}
 	return &Gateway{Handler: handler, server: s}, nil
 }
 

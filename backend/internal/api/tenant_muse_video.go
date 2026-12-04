@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -39,11 +38,8 @@ func (s *Server) configuredMuseVideoPlugin() *museVideoPlugin {
 	address := strings.TrimSpace(os.Getenv("MUSE_VIDEO_PLUGIN_URL"))
 	token := os.Getenv("MUSE_VIDEO_PLUGIN_TOKEN")
 	if address == "" && token == "" && s.configFilePath != "" {
-		configPath := s.configFilePath
-		if resolved, err := filepath.EvalSymlinks(configPath); err == nil {
-			configPath = resolved
-		}
-		path := filepath.Join(filepath.Dir(configPath), "muse-video", "plugin.token")
+		state := s.museWorkerStateDir()
+		path := filepath.Join(state, "plugin.token")
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 65 {
 			return nil
@@ -57,6 +53,9 @@ func (s *Server) configuredMuseVideoPlugin() *museVideoPlugin {
 			return nil
 		}
 		address = museVideoLocalURL
+		if port := museWorkerPort(state); port != "" {
+			address = "http://127.0.0.1:" + port
+		}
 	}
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" ||
@@ -272,44 +271,69 @@ func (p *museVideoPlugin) download(ctx context.Context, store *tenantcli.Store, 
 
 // museVideoLogin only opens a window on the machine running the local worker.
 func (s *Server) museVideoLogin(c *gin.Context) {
-	host, _, err := net.SplitHostPort(c.Request.RemoteAddr)
-	if err != nil || !net.ParseIP(host).IsLoopback() {
+	if !requestIsLoopback(c.Request) {
 		c.JSON(http.StatusForbidden, gin.H{"state": "local_only"})
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	plugin := s.configuredMuseVideoPlugin()
-	if plugin == nil {
-		if c.Request.Method == http.MethodGet {
-			c.JSON(http.StatusOK, gin.H{"state": "unconfigured", "setup_config_path": s.configFilePath})
-		} else {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"state": "unconfigured"})
-		}
+	wantsLogin := c.Request.Method == http.MethodPost
+	starting, failed := s.museWorker.progress(wantsLogin)
+	if starting {
+		c.JSON(http.StatusAccepted, museLoginStatus{State: "worker_starting"})
 		return
 	}
+	plugin := s.configuredMuseVideoPlugin()
+	if status, code, ok := requestMuseLogin(c.Request.Context(), plugin, c.Request.Method); ok {
+		c.JSON(code, status)
+		return
+	}
+	launcher := s.museWorkerLauncher()
+	canStartWorker := launcher != "" && museWorkerHasDesktop()
+	if wantsLogin && canStartWorker {
+		s.startMuseWorker(launcher, true)
+		c.JSON(http.StatusAccepted, museLoginStatus{State: "worker_starting"})
+		return
+	}
+	state := "unconfigured"
+	if plugin != nil {
+		state = "unavailable"
+	}
+	if failed {
+		state = "worker_start_failed"
+	}
+	if wantsLogin {
+		c.JSON(http.StatusServiceUnavailable, museLoginStatus{State: state})
+		return
+	}
+	c.JSON(http.StatusOK, museLoginStatus{State: state, CanStartWorker: canStartWorker, SetupConfigPath: s.configFilePath})
+}
+
+type museLoginStatus struct {
+	State            string `json:"state"`
+	DesktopAvailable *bool  `json:"desktop_available,omitempty"`
+	CanStartWorker   bool   `json:"can_start_worker,omitempty"`
+	SetupConfigPath  string `json:"setup_config_path,omitempty"`
+}
+
+func requestMuseLogin(ctx context.Context, plugin *museVideoPlugin, method string) (museLoginStatus, int, bool) {
+	if plugin == nil {
+		return museLoginStatus{}, 0, false
+	}
 	defer plugin.http.CloseIdleConnections()
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	response, err := plugin.request(ctx, c.Request.Method, "/login", nil)
+	response, err := plugin.request(ctx, method, "/login", nil)
 	if err == nil {
 		defer response.Body.Close()
 		if response.StatusCode == http.StatusOK || response.StatusCode == http.StatusAccepted || response.StatusCode == http.StatusConflict {
-			var status struct {
-				State            string `json:"state"`
-				DesktopAvailable *bool  `json:"desktop_available,omitempty"`
-			}
+			var status museLoginStatus
 			if json.NewDecoder(io.LimitReader(response.Body, 2048)).Decode(&status) == nil {
 				switch status.State {
 				case "idle", "queued", "opening", "open", "closed", "failed", "verifying", "ready", "needs_login", "proxy_failed", "session_unverified", "desktop_required":
-					c.JSON(response.StatusCode, status)
-					return
+					return museLoginStatus{State: status.State, DesktopAvailable: status.DesktopAvailable}, response.StatusCode, true
 				}
 			}
 		}
 	}
-	if c.Request.Method == http.MethodGet {
-		c.JSON(http.StatusOK, gin.H{"state": "unavailable", "setup_config_path": s.configFilePath})
-	} else {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"state": "unavailable"})
-	}
+	return museLoginStatus{}, 0, false
 }

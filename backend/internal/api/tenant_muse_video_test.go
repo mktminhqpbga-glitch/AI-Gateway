@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -273,4 +274,85 @@ func TestMuseVideoLoginManagementRoute(t *testing.T) {
 	if starts.Load() != 2 {
 		t.Fatal("login requests escaped the local management boundary")
 	}
+}
+
+func TestMuseVideoLoginStartsWorkerAndQueuesLogin(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("the managed Muse worker requires macOS or Linux")
+	}
+	if _, err := museWorkerPython(); err != nil {
+		t.Skip("Python is required to exercise the Muse worker launcher")
+	}
+	t.Setenv("DISPLAY", ":test")
+	t.Setenv("MUSE_VIDEO_PLUGIN_URL", "")
+	t.Setenv("MUSE_VIDEO_PLUGIN_TOKEN", "")
+	t.Setenv("MANAGEMENT_PASSWORD", "muse-local-admin")
+	token := strings.Repeat("ab", 32)
+	var logins atomic.Int32
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/login" || r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.Method == http.MethodPost {
+			logins.Add(1)
+			w.WriteHeader(http.StatusAccepted)
+		}
+		state := "idle"
+		if logins.Load() != 0 {
+			state = "queued"
+		}
+		_, _ = fmt.Fprintf(w, `{"state":%q}`, state)
+	}))
+	defer worker.Close()
+	server := newTestServer(t)
+	repo := t.TempDir()
+	server.configFilePath = filepath.Join(repo, "config.yaml")
+	if err := os.WriteFile(server.configFilePath, []byte("{}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(repo, "plugins", "muse-video", "start.py")
+	if err := os.MkdirAll(filepath.Dir(launcher), 0700); err != nil {
+		t.Fatal(err)
+	}
+	source := fmt.Sprintf(`import os
+from pathlib import Path
+import sys
+import time
+
+assert sys.argv[2:] == ["--managed"]
+time.sleep(0.25)
+os.umask(0o077)
+state = Path(sys.argv[1]).parent / "muse-video"
+(state / "plugin.token").write_text(%q)
+(state / "plugin.port").write_text(%q)
+`, token, strings.TrimPrefix(worker.URL, "http://127.0.0.1:"))
+	if err := os.WriteFile(launcher, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	call := func(method string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/v8/management/oauth/muse-video", nil)
+		req.RemoteAddr = "127.0.0.1:3456"
+		req.Header.Set("Authorization", "Bearer muse-local-admin")
+		rec := httptest.NewRecorder()
+		server.engine.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := call(http.MethodGet); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"can_start_worker":true`) {
+		t.Fatalf("worker start not offered: %d %s", rec.Code, rec.Body)
+	}
+	for range 2 {
+		if rec := call(http.MethodPost); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"worker_starting"`) {
+			t.Fatalf("worker did not start: %d %s", rec.Code, rec.Body)
+		}
+	}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+		if rec := call(http.MethodGet); rec.Code == http.StatusOK && strings.Contains(rec.Body.String(), `"queued"`) {
+			if logins.Load() != 1 {
+				t.Fatalf("expected one login request, got %d", logins.Load())
+			}
+			return
+		}
+	}
+	t.Fatalf("login was not queued: %s", call(http.MethodGet).Body)
 }
