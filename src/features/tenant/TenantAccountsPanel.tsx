@@ -8,7 +8,7 @@ import styles from './TenantAccountsPanel.module.scss';
 
 type Kind = 'text' | 'image' | 'video';
 type User = { id: string; name: string; app_name?: string; status: string; monthly_limit: number };
-type Key = { id: string; user_id: string; prefix: string; status: string };
+type Key = { id: string; user_id: string; prefix: string; status: string; monthly_limit: number };
 type Model = { id: string; label: string; kind: Kind; enabled: boolean };
 type Default = { user_id: string; kind: string; route_id: string };
 type Catalog = { id: string; provider: string; image_generation?: boolean; tenant_video_generation?: boolean };
@@ -46,7 +46,7 @@ export function TenantAccountsPanel({
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [appName, setAppName] = useState('');
-  const [quota, setQuota] = useState(1000);
+  const [quota, setQuota] = useState(0);
   const [rpm, setRpm] = useState(60);
   const [chosen, setChosen] = useState<Record<Kind, string>>({ text: '', image: '', video: '' });
   const [price, setPrice] = useState<Record<Kind, number>>({ text: 1, image: 1, video: 1 });
@@ -63,6 +63,7 @@ export function TenantAccountsPanel({
   const [error, setError] = useState('');
   const [detailError, setDetailError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [quotaChange, setQuotaChange] = useState<{ userId: string; error?: string }>();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [keySecrets, setKeySecrets] = useState<{
@@ -185,6 +186,7 @@ export function TenantAccountsPanel({
       setCreating(false);
       setName('');
       setAppName('');
+      setQuota(0);
       setChosen({ text: '', image: '', video: '' });
       await refresh();
       setSelected(result.user.id);
@@ -205,6 +207,26 @@ export function TenantAccountsPanel({
       (!status || user.status === status)
   );
   const accountKeys = keys.filter((key) => key.user_id === selected);
+  const creditLimited = Boolean(
+    active &&
+      (active.monthly_limit !== 0 ||
+        accountKeys.some((key) => key.status === 'active' && key.monthly_limit !== 0))
+  );
+  const changingQuota = quotaChange !== undefined && quotaChange.error === undefined;
+  const removeCreditLimit = async (userId: string) => {
+    if (changingQuota) return;
+    setQuotaChange({ userId });
+    try {
+      await tenantRequest(`/users/${encodeURIComponent(userId)}/quota/unlimited`, 'POST');
+      await refresh();
+      setQuotaChange(undefined);
+    } catch (failure) {
+      setQuotaChange({
+        userId,
+        error: failure instanceof Error ? failure.message : String(failure),
+      });
+    }
+  };
   const format = (value?: number) => (value === undefined ? '—' : value.toLocaleString('vi-VN'));
   const accountStatus = (value: string) =>
     t(
@@ -393,7 +415,30 @@ export function TenantAccountsPanel({
                   </div>
                 </section>
                 <section className={styles.section}>
-                  <h3>{t('tenant_ui.usage')}</h3>
+                  <div className={styles.sectionHeading}>
+                    <h3>{t('tenant_ui.usage')}</h3>
+                    {active.status === 'active' && creditLimited && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={changingQuota}
+                        aria-describedby="tenant-credit-limit-scope"
+                        onClick={() => void removeCreditLimit(active.id)}
+                      >
+                        {t('tenant_ui.remove_credit_limit')}
+                      </button>
+                    )}
+                  </div>
+                  {active.status === 'active' && creditLimited && (
+                    <p id="tenant-credit-limit-scope" className={styles.hint}>
+                      {t('tenant_ui.remove_credit_limit_scope')}
+                    </p>
+                  )}
+                  {quotaChange?.userId === active.id && quotaChange.error && (
+                    <p role="alert" className={styles.error}>
+                      {quotaChange.error}
+                    </p>
+                  )}
                   <div className={styles.grants}>
                     <div>
                       <span>{t('tenant_ui.monthly_credit')}</span>

@@ -351,11 +351,18 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 		if !bodyJSON(c, &b) {
 			return
 		}
-		if e := a.Store.SetUserQuota(c.Param("user"), b.MonthlyLimit); e != nil {
+		if e := a.Store.SetUserQuota(c.Param("user"), b.MonthlyLimit, false); e != nil {
 			sendError(c, e)
 			return
 		}
 		c.JSON(200, gin.H{"ok": true})
+	})
+	g.POST("/users/:user/quota/unlimited", func(c *gin.Context) {
+		if err := a.Store.SetUserQuota(c.Param("user"), 0, true); err != nil {
+			sendError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
 	g.GET("/users", func(c *gin.Context) {
 		items, e := a.Store.Users()

@@ -65,6 +65,8 @@
     "credit_reserved": "Reserved credits",
     "pending": "Queued / running",
     "unlimited": "Unlimited",
+    "remove_credit_limit": "Remove credit limit",
+    "remove_credit_limit_scope": "Applies to this customer and their active API keys.",
     "recent_activity": "Recent activity",
     "open_warehouse": "Open task warehouse",
     "no_recent": "No tasks have been recorded for this account.",

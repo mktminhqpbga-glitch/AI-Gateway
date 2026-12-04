@@ -65,6 +65,8 @@
     "credit_reserved": "Reserved credits",
     "pending": "Queued / running",
     "unlimited": "Unlimited",
+    "remove_credit_limit": "取消點數上限",
+    "remove_credit_limit_scope": "適用於此客戶及其所有有效的 API 金鑰。",
     "recent_activity": "Recent activity",
     "open_warehouse": "Open task warehouse",
     "no_recent": "No tasks have been recorded for this account.",

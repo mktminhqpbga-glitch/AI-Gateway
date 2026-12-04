@@ -65,6 +65,8 @@
     "credit_reserved": "Credit giữ trước",
     "pending": "Đang chờ / chạy",
     "unlimited": "Không giới hạn",
+    "remove_credit_limit": "Bỏ giới hạn credit",
+    "remove_credit_limit_scope": "Áp dụng cho khách hàng này và các khóa API đang hoạt động.",
     "recent_activity": "Hoạt động gần đây",
     "open_warehouse": "Mở kho tác vụ",
     "no_recent": "Tài khoản này chưa có tác vụ được ghi nhận.",

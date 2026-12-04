@@ -48,7 +48,7 @@ export function TenantPage(){
  useEffect(()=>{if(section!=='users')setCreateSignal(0);},[section]);
  const [appName,setAppName]=useState('');const [notes,setNotes]=useState('');
  const [editUser,setEditUser]=useState<User|null>(null);
- const [name,setName]=useState(''),[quota,setQuota]=useState(1000),[selected,setSelected]=useState('');
+ const [name,setName]=useState(''),[quota,setQuota]=useState(0),[selected,setSelected]=useState('');
  const [model,setModel]=useState<Model>({id:'',label:'',kind:'text',provider:'codex',upstream_model:'',pool_id:'codex',max_concurrent:1,price_credits:1,pricing_unit:'request',max_units:1,enabled:false,input_mimes:[]});
  const [manifest,setManifest]=useState('');
  const [catalog,setCatalog]=useState<CatalogModel[]>([]);
