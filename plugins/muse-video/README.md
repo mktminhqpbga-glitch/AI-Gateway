@@ -2,23 +2,19 @@
 
 AI-Gateway sends jobs for the tenant model `muse-web-video` to this standalone worker over loopback. The worker opens headless Chromium, submits a prompt in a new Muse Web conversation and saves the new MP4. The worker is independent of the mac2API application and uses a dedicated Chromium profile.
 
-## Start locally
+## Start the worker on Mac or Linux
 
-Install the pinned dependency from this directory, then install Playwright Chromium or use an existing Chromium with `--chromium /path/to/chromium`.
-
-```bash
-python3 -m pip install -r requirements.txt
-python3 -m playwright install chromium
-python3 worker.py --state /path/to/private/muse-video --gateway-config /path/to/ai-gateway/config.yaml --login
-```
-
-Complete sign-in in the Chromium window. When it finishes, press Enter in the terminal. Chromium keeps the session in `<state>/chromium`. Run the worker with the same `--state` path and proxy. If Muse asks you to sign in again, stop the worker and rerun `--login` with that same path. Run the worker on the same machine as AI-Gateway. Set `MUSE_VIDEO_PLUGIN_TOKEN` to the same private random value in both processes. The worker requires at least 24 characters.
+From the AI-Gateway repository, run the following in a Terminal opened on the desktop of the machine running AI-Gateway. Use the config file the running Gateway uses. The account dialog displays a copyable command with that path when setup is needed. This requires Python 3.10 or later.
 
 ```bash
-python3 worker.py --state /path/to/private/muse-video --gateway-config /path/to/ai-gateway/config.yaml
+python3 plugins/muse-video/start.py /path/to/ai-gateway/config.yaml
 ```
 
-Set `MUSE_VIDEO_PLUGIN_URL=http://127.0.0.1:8765` in the AI-Gateway process, then restart AI-Gateway and choose **muse-web-video** under **Khách hàng & API**. Existing Toonflow clients continue to use their tenant API key. Use **Giá mỗi yêu cầu** for this route. The worker uses the Muse Web account already signed in to its browser profile.
+The launcher prepares a private Python environment and uses the installed Chromium or sets up Playwright Chromium. To choose an existing Chrome or Chromium executable, add `--chromium /path/to/executable`. Keep the Terminal open while using Muse. Running the command again reuses the installed dependencies and session profile.
+
+The worker creates a private pairing token in `muse-video/` next to the config file and listens on `127.0.0.1:8765`. AI-Gateway detects the token while running. The account dialog refreshes automatically and offers **Open Muse Web login** when the worker is ready to open a window.
+
+For deployments that already set `MUSE_VIDEO_PLUGIN_URL` and `MUSE_VIDEO_PLUGIN_TOKEN`, those settings take precedence. Start the worker with the matching `MUSE_VIDEO_PLUGIN_TOKEN` and its existing `--state` directory if that deployment stores its profile elsewhere.
 
 With `--gateway-config`, the worker reads AI-Gateway's saved `requests.proxy-url` at startup. The visible login window, the session check and the headless video browser use that same route. HTTP and SOCKS5 proxies, including authenticated SOCKS5, use the mac2API loopback relay. The worker stops with an error if the configured proxy cannot be set up. Restart the worker to pick up a proxy change in AI-Gateway.
 
@@ -26,7 +22,9 @@ To set a worker-specific proxy, set `MUSE_VIDEO_BROWSER_PROXY`, with optional `M
 
 ## Sign in from AI-Gateway
 
-With the worker running on a machine with a desktop session, open the management panel locally and go to **OAuth → Add Muse Video account → Open Muse Web login**. A Chromium window opens on the machine that runs the worker. Sign in and close that window to save the profile. The worker reopens the profile and checks the Muse session before the panel shows **Ready**. An expired session, a proxy failure and an unverified workspace have separate messages. The browser keeps its session in the worker's profile across restarts. If a video is in progress, the login window opens when that job releases the profile. The terminal `--login` flow above also works when the worker is stopped.
+Open the management panel locally and go to **OAuth → Add Muse Video account → Open Muse Web login**. Sign in within the Chromium window that opens on the worker machine, then close the window. The worker checks the session before the panel shows **Ready**. It also checks a saved profile when restarted. A worker launched without a Linux desktop can process jobs with a valid saved profile. The panel explains that opening a new sign-in window requires a desktop session.
+
+After signing in, select **muse-web-video** in **Khách hàng & API** and use **Giá mỗi yêu cầu** for this route. Toonflow uses the tenant API key. The worker uses the Muse Web account signed in to its browser profile.
 
 ## Behavior
 

@@ -10,8 +10,11 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import sqlite3
+import stat
+import sys
 import threading
 from urllib.parse import unquote, urlsplit
 
@@ -23,6 +26,27 @@ from browser_proxy import HTTPProxyRelay
 JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 MAX_REFERENCE_BYTES = 20_000_000
 MAX_REQUEST = 27_000_000
+
+
+def local_plugin_token(state):
+    path = state / "plugin.token"
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        token = secrets.token_hex(32)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="ascii") as output:
+            output.write(token + "\n")
+        return token
+
+    with os.fdopen(descriptor, "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size > 65:
+            raise ValueError("Muse plugin token must be a private, regular file")
+        token = source.read(65).strip()
+    if not re.fullmatch(rb"[0-9a-f]{64}", token):
+        raise ValueError("Invalid Muse plugin token file")
+    return token.decode("ascii")
 
 
 def load_browser_proxy(gateway_config):
@@ -205,18 +229,27 @@ class BrowserLogin:
             self.state = "opening"
         try:
             sign_in_to_profile(lambda: self.set_state("open"))
-            self.set_state("verifying")
+        except MuseSessionError as error:
+            self.set_state(error.state)
+        except Exception:
+            self.set_state("failed")
+        else:
+            self.verify(verify_profile)
+        return True
+
+    def verify(self, verify_profile):
+        self.set_state("verifying")
+        try:
             verify_profile()
         except MuseSessionError as error:
             self.set_state(error.state)
         except Exception:
-            self.set_state("session_unverified" if self.status() == "verifying" else "failed")
+            self.set_state("session_unverified")
         else:
             self.set_state("ready")
-        return True
 
 
-def worker_http_handler(jobs, token, login=None):
+def worker_http_handler(jobs, token, login=None, desktop_available=True):
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
             self.request.settimeout(15)
@@ -245,8 +278,11 @@ def worker_http_handler(jobs, token, login=None):
             if not self.authorized():
                 return
             if self.path == "/login" and login is not None:
+                if not desktop_available:
+                    self.reply_json(409, state="desktop_required", desktop_available=False)
+                    return
                 status = 202 if login.queue() else 409
-                self.reply_json(status, state=login.status())
+                self.reply_json(status, state=login.status(), desktop_available=True)
                 return
             parts = self.path.split("/")
             if len(parts) != 3 or parts[1] != "jobs" or not JOB_ID.fullmatch(parts[2]):
@@ -275,7 +311,7 @@ def worker_http_handler(jobs, token, login=None):
             if not self.authorized():
                 return
             if self.path == "/login" and login is not None:
-                self.reply_json(200, state=login.status())
+                self.reply_json(200, state=login.status(), desktop_available=desktop_available)
                 return
             if self.path == "/healthz":
                 self.reply_json(200, status="ok")
@@ -311,13 +347,18 @@ def worker_http_handler(jobs, token, login=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--login", action="store_true")
-    parser.add_argument("--state", type=Path, required=True)
+    parser.add_argument("--state", type=Path, help="Worker state directory (default: muse-video next to Gateway config)")
     parser.add_argument("--chromium")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--gateway-config", type=Path, help="AI-Gateway YAML containing requests.proxy-url")
     args = parser.parse_args()
 
     os.umask(0o077)
+    auto_state = (args.gateway_config.resolve().parent / "muse-video").resolve() if args.gateway_config else None
+    if args.state is None:
+        if auto_state is None:
+            parser.error("Use --gateway-config or specify a --state directory")
+        args.state = auto_state
     args.state = args.state.resolve()
     args.state.mkdir(mode=0o700, parents=True, exist_ok=True)
     profile = args.state / "chromium"
@@ -346,12 +387,22 @@ def main():
             except Exception:
                 parser.exit(1, "Could not verify the Muse session\n")
             return
-        token = os.getenv("MUSE_VIDEO_PLUGIN_TOKEN", "")
-        if len(token) < 24:
+        token = os.getenv("MUSE_VIDEO_PLUGIN_TOKEN")
+        if token is None and args.state == auto_state and args.port == 8765:
+            try:
+                token = local_plugin_token(args.state)
+            except (OSError, ValueError):
+                parser.error("Could not load or create the private Muse plugin token")
+        if token is None or len(token) < 24:
             parser.error("MUSE_VIDEO_PLUGIN_TOKEN must contain at least 24 characters")
         jobs = Jobs(args.state)
         login = BrowserLogin(jobs.changed)
-        http = ThreadingHTTPServer(("127.0.0.1", args.port), worker_http_handler(jobs, token, login))
+        verify_saved_profile = profile.is_dir()
+        if verify_saved_profile:
+            login.set_state("verifying")
+        desktop_available = not sys.platform.startswith("linux") or bool(os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"))
+        handler = worker_http_handler(jobs, token, login, desktop_available)
+        http = ThreadingHTTPServer(("127.0.0.1", args.port), handler)
         http.timeout = 0.5
         thread = threading.Thread(target=http.serve_forever, daemon=True)
         thread.start()
@@ -368,10 +419,15 @@ def main():
         def sign_in_to_profile(window_opened):
             sign_in(profile, args.chromium, proxy, window_opened)
 
+        def verify_profile():
+            check_profile(profile, args.chromium, proxy)
+
         try:
+            if verify_saved_profile:
+                login.verify(verify_profile)
             while True:
                 jobs.changed.clear()
-                if login.run_pending(sign_in_to_profile, lambda: check_profile(profile, args.chromium, proxy)):
+                if login.run_pending(sign_in_to_profile, verify_profile):
                     continue
                 if row := jobs.claim():
                     jobs.execute(*row, run)

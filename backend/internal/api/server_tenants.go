@@ -38,7 +38,7 @@ func (s *Server) setupTenantClientRoutes() {
 		payload["model"] = job.Snapshot.UpstreamModel
 		payload["stream"] = false
 		if job.Kind == "video" && job.Snapshot.Provider == museVideoProvider && job.Snapshot.UpstreamModel == museVideoModel {
-			return executeTenantMuseVideo(ctx, configuredMuseVideoPlugin(), store, job, payload)
+			return executeTenantMuseVideo(ctx, s.configuredMuseVideoPlugin(), store, job, payload)
 		}
 		if err := tenantReferenceData(store, job, payload); err != nil {
 			return nil, 0, "", err
@@ -129,7 +129,7 @@ func (s *Server) setupTenantClientRoutes() {
 	a := tenantcli.NewAPI(store, executor)
 	a.MediaEnabled = func(m tenantcli.Model, action string) bool {
 		if m.Provider == museVideoProvider && m.UpstreamModel == museVideoModel {
-			return m.Kind == "video" && action == "generate" && m.PricingUnit == "request" && configuredMuseVideoPlugin() != nil
+			return m.Kind == "video" && action == "generate" && m.PricingUnit == "request" && s.configuredMuseVideoPlugin() != nil
 		}
 		if m.Kind == "video" {
 			return action == "generate" && tenantVideoEndpointSupportsModel(m.Provider, m.UpstreamModel)
@@ -204,7 +204,7 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 		}
 		for i := range request.Models {
 			if request.Models[i].UpstreamModel == museVideoModel {
-				if request.Models[i].Kind != "video" || configuredMuseVideoPlugin() == nil {
+				if request.Models[i].Kind != "video" || s.configuredMuseVideoPlugin() == nil {
 					c.JSON(http.StatusBadRequest, gin.H{"error": "Model Muse Web cần plugin Muse Video đã cấu hình."})
 					return
 				}
@@ -323,7 +323,7 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			provider, _ := item["owned_by"].(string)
 			items = append(items, gin.H{"id": id, "provider": provider, "image_generation": tenantImageEndpointSupportsModel(id), "video_generation": openai.SupportsVideoGeneration(id), "tenant_video_generation": tenantVideoEndpointSupportsModel(provider, id)})
 		}
-		if configuredMuseVideoPlugin() != nil {
+		if s.configuredMuseVideoPlugin() != nil {
 			items = append(items, gin.H{"id": museVideoModel, "provider": museVideoProvider,
 				"video_generation": false, "tenant_video_generation": true})
 		}

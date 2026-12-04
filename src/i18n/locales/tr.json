@@ -858,12 +858,15 @@
     "proxy_failed": "Yapılandırılmış proxy üzerinden Muse’a bağlanılamadı. Adresi ve kimlik bilgilerini kontrol edin.",
     "session_unverified": "Muse oturumu veya çalışma alanı doğrulanamadı. Bağlantıyı kontrol edip tekrar deneyin.",
     "failed": "Oturum açılamadı. Hizmetin masaüstü oturumunu kontrol edip tekrar deneyin.",
-    "unconfigured": "Önce Muse Video hizmetini yapılandırın.",
-    "unavailable": "Hizmete ulaşılamıyor veya güncelleme gerekiyor.",
+    "unconfigured": "Muse Video işçisini bu bilgisayarda başlatın. Bu panel otomatik olarak güncellenir.",
+    "unavailable": "Muse Video işçisi yapılandırılmış ancak yanıt vermiyor. Yeniden başlatın.",
     "local_only": "Oturum açmak için AI-Gateway bilgisayarında yönetim panelini açın.",
     "request_failed": "Oturum açma isteği gönderilemedi. Tekrar deneyin.",
     "open_browser": "Muse Web girişini aç",
-    "setup": "Hizmet kurulum kılavuzu"
+    "setup": "Hizmet kurulum kılavuzu",
+    "setup_command": "Bu komutu sunucunun çalıştığı bilgisayarda AI-Gateway deposundan çalıştırın.",
+    "copy_command": "İşçi komutunu kopyala",
+    "desktop_required": "Chromium giriş penceresini açmak için işçiyi AI-Gateway bilgisayarındaki masaüstü oturumunda başlatın."
   },
   "vertex_import": {
     "title": "Vertex JSON Girişi",

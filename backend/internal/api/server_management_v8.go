@@ -28,8 +28,8 @@ func (s *Server) registerManagementV8Routes() {
 	}
 
 	v8.POST("/server/connection-test", s.TestAIConnection)
-	v8.GET("/oauth/muse-video", museVideoLogin)
-	v8.POST("/oauth/muse-video", museVideoLogin)
+	v8.GET("/oauth/muse-video", s.museVideoLogin)
+	v8.POST("/oauth/muse-video", s.museVideoLogin)
 	v8.GET("/server/server-id", s.mgmt.GetServerID)
 	v8.GET("/server/latest-version", s.mgmt.GetLatestVersion)
 	v8.GET("/server/source-update", s.mgmt.SourceUpdate)

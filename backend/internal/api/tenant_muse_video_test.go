@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -155,12 +157,52 @@ func TestMuseVideoPluginTenantRoute(t *testing.T) {
 }
 
 func TestMuseVideoPluginConfigurationRejectsRemoteDestinations(t *testing.T) {
+	s := &Server{}
 	t.Setenv("MUSE_VIDEO_PLUGIN_TOKEN", "test-worker-token-at-least-24-char")
 	for _, address := range []string{"http://example.com:8765", "http://127.0.0.1:8765/path", "http://localhost:8765", "http://127.0.0.1:8765?bad=1"} {
 		t.Setenv("MUSE_VIDEO_PLUGIN_URL", address)
-		if configuredMuseVideoPlugin() != nil {
+		if s.configuredMuseVideoPlugin() != nil {
 			t.Errorf("accepted invalid URL %q", address)
 		}
+	}
+}
+
+func TestMuseVideoPluginDiscoversLocalWorkerDuringRuntime(t *testing.T) {
+	t.Setenv("MUSE_VIDEO_PLUGIN_URL", "")
+	t.Setenv("MUSE_VIDEO_PLUGIN_TOKEN", "")
+	directory := t.TempDir()
+	server := &Server{configFilePath: filepath.Join(directory, "config.yaml")}
+	if server.configuredMuseVideoPlugin() != nil {
+		t.Fatal("worker appeared before setup")
+	}
+	workerState := filepath.Join(directory, "muse-video")
+	if err := os.Mkdir(workerState, 0700); err != nil {
+		t.Fatal(err)
+	}
+	tokenPath := filepath.Join(workerState, "plugin.token")
+	token := strings.Repeat("ab", 32)
+	if err := os.WriteFile(tokenPath, []byte(token+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if worker := server.configuredMuseVideoPlugin(); worker == nil || worker.token != token || worker.url != museVideoLocalURL {
+		t.Fatal("Gateway did not discover the private worker token")
+	}
+	t.Setenv("MUSE_VIDEO_PLUGIN_URL", "http://127.0.0.1:8766")
+	if server.configuredMuseVideoPlugin() != nil {
+		t.Fatal("incomplete explicit configuration silently fell back to the token file")
+	}
+	const explicit = "explicit-test-token-at-least-24-char"
+	t.Setenv("MUSE_VIDEO_PLUGIN_TOKEN", explicit)
+	if worker := server.configuredMuseVideoPlugin(); worker == nil || worker.token != explicit || worker.url != "http://127.0.0.1:8766" {
+		t.Fatal("explicit worker configuration did not take precedence")
+	}
+	t.Setenv("MUSE_VIDEO_PLUGIN_URL", "")
+	t.Setenv("MUSE_VIDEO_PLUGIN_TOKEN", "")
+	if err := os.Chmod(tokenPath, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if server.configuredMuseVideoPlugin() != nil {
+		t.Fatal("accepted a token readable by other users")
 	}
 }
 
@@ -184,7 +226,7 @@ func TestMuseVideoLoginManagementRoute(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"state":"queued"}`)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"state":%q}`, loginStatus.Load())
+		_, _ = fmt.Fprintf(w, `{"state":%q,"desktop_available":false}`, loginStatus.Load())
 	}))
 	defer worker.Close()
 	t.Setenv("MANAGEMENT_PASSWORD", "muse-local-admin")
@@ -211,7 +253,7 @@ func TestMuseVideoLoginManagementRoute(t *testing.T) {
 	call(http.MethodPost, local, "", http.StatusUnauthorized, "")
 	call(http.MethodPost, "192.0.2.5:3456", "muse-local-admin", http.StatusForbidden, "")
 	call(http.MethodGet, local, "muse-local-admin", http.StatusOK, "open")
-	for _, state := range []string{"verifying", "ready", "needs_login", "proxy_failed", "session_unverified"} {
+	for _, state := range []string{"verifying", "ready", "needs_login", "proxy_failed", "session_unverified", "desktop_required"} {
 		loginStatus.Store(state)
 		call(http.MethodGet, local, "muse-local-admin", http.StatusOK, state)
 	}

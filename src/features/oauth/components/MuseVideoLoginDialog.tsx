@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { apiClient } from '@/services/api';
+import { CopyButton } from './CopyButton';
 import styles from './OAuthFlowDialog.module.scss';
 
 const endpoint = '/oauth/muse-video';
@@ -21,14 +22,19 @@ type LoginState =
   | 'needs_login'
   | 'proxy_failed'
   | 'session_unverified'
+  | 'desktop_required'
   | 'unconfigured'
   | 'unavailable'
   | 'local_only';
-type LoginStatus = { state: LoginState };
+type LoginStatus = {
+  state: LoginState;
+  desktop_available?: boolean;
+  setup_config_path?: string;
+};
 
 export function MuseVideoLoginDialog({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
-  const [status, setStatus] = useState<LoginState>();
+  const [status, setStatus] = useState<LoginStatus>();
   const [starting, setStarting] = useState(false);
   const [requestFailed, setRequestFailed] = useState(false);
   const mounted = useRef(false);
@@ -43,10 +49,12 @@ export function MuseVideoLoginDialog({ onClose }: { onClose: () => void }) {
       const current = revision.current;
       try {
         const result = await client.get<LoginStatus>(endpoint);
-        if (active && current === revision.current) setStatus(result.state);
+        if (active && current === revision.current) setStatus(result);
       } catch (error: unknown) {
         if (active && current === revision.current) {
-          setStatus((error as { status?: number }).status === 403 ? 'local_only' : 'unavailable');
+          const state =
+            (error as { status?: number }).status === 403 ? 'local_only' : 'unavailable';
+          setStatus({ state });
         }
       } finally {
         if (active) timer = setTimeout(() => void poll(), 2000);
@@ -60,8 +68,16 @@ export function MuseVideoLoginDialog({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
+  const state = status?.state;
+  const needsSetup = state === 'unconfigured' || state === 'unavailable';
+  const needsDesktop = state === 'desktop_required' || status?.desktop_available === false;
+  const configPath = needsSetup ? status?.setup_config_path : undefined;
+  const setupCommand = configPath
+    ? `python3 plugins/muse-video/start.py '${configPath.replace(/'/g, "'\\''")}'`
+    : null;
   const canStart =
-    status !== undefined &&
+    state !== undefined &&
+    !needsDesktop &&
     [
       'idle',
       'closed',
@@ -70,7 +86,7 @@ export function MuseVideoLoginDialog({ onClose }: { onClose: () => void }) {
       'needs_login',
       'proxy_failed',
       'session_unverified',
-    ].includes(status);
+    ].includes(state);
   const start = async () => {
     if (starting || !canStart) return;
     revision.current++;
@@ -79,7 +95,7 @@ export function MuseVideoLoginDialog({ onClose }: { onClose: () => void }) {
     const client = apiClient.captureConnection(() => mounted.current);
     try {
       const result = await client.post<LoginStatus>(endpoint);
-      if (mounted.current) setStatus(result.state);
+      if (mounted.current) setStatus(result);
     } catch {
       if (mounted.current) setRequestFailed(true);
     } finally {
@@ -92,18 +108,41 @@ export function MuseVideoLoginDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal open title={t('muse_video_login.title')} width={500} onClose={onClose}>
-      <div className={styles.view}>
+      <div className={`${styles.view} ${styles.stack}`}>
         <p className={styles.statusText} role="status" aria-live="polite">
-          {t(`muse_video_login.${status ?? 'checking'}`)}
+          {t(`muse_video_login.${state ?? 'checking'}`)}
         </p>
+        {needsDesktop && state !== 'desktop_required' && (
+          <p className={styles.hint}>{t('muse_video_login.desktop_required')}</p>
+        )}
+        {setupCommand && (
+          <div>
+            <p className={styles.hint}>{t('muse_video_login.setup_command')}</p>
+            <div className={styles.codeRow}>
+              <code className={styles.code}>{setupCommand}</code>
+              <CopyButton value={setupCommand} label={t('muse_video_login.copy_command')} />
+            </div>
+          </div>
+        )}
         {requestFailed && <p role="alert">{t('muse_video_login.request_failed')}</p>}
-        <Button type="button" disabled={!canStart} loading={starting} onClick={() => void start()}>
-          {t('muse_video_login.open_browser')}
-        </Button>
-        {(status === 'unavailable' || status === 'unconfigured') && (
-          <a href={setupGuide} target="_blank" rel="noopener noreferrer">
+        {needsSetup || needsDesktop ? (
+          <a
+            className="btn btn-primary"
+            href={setupGuide}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
             {t('muse_video_login.setup')}
           </a>
+        ) : (
+          <Button
+            type="button"
+            disabled={!canStart}
+            loading={starting}
+            onClick={() => void start()}
+          >
+            {t('muse_video_login.open_browser')}
+          </Button>
         )}
       </div>
     </Modal>

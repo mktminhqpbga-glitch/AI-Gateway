@@ -803,12 +803,15 @@
     "proxy_failed": "Không kết nối được với Muse qua proxy đã cấu hình. Hãy kiểm tra địa chỉ và thông tin xác thực.",
     "session_unverified": "Chưa xác minh được phiên hoặc không gian làm việc Muse. Hãy kiểm tra kết nối rồi thử lại.",
     "failed": "Không mở hoặc hoàn tất được đăng nhập. Kiểm tra phiên đồ họa của worker rồi thử lại.",
-    "unconfigured": "Hãy cấu hình worker Muse Video trước.",
-    "unavailable": "Worker chưa chạy hoặc cần cập nhật.",
+    "unconfigured": "Hãy chạy worker Muse Video trên máy đang chạy AI-Gateway. Bảng này sẽ tự cập nhật.",
+    "unavailable": "Worker Muse Video đã được cấu hình nhưng chưa phản hồi. Hãy chạy lại worker.",
     "local_only": "Hãy mở trang quản trị cục bộ trên máy chạy AI-Gateway để đăng nhập.",
     "request_failed": "Không gửi được yêu cầu đăng nhập. Hãy thử lại.",
     "open_browser": "Mở đăng nhập Muse Web",
-    "setup": "Hướng dẫn cài worker"
+    "setup": "Hướng dẫn cài worker",
+    "setup_command": "Chạy lệnh này trong thư mục repo AI-Gateway trên máy đang chạy ứng dụng.",
+    "copy_command": "Sao chép lệnh chạy worker",
+    "desktop_required": "Hãy chạy worker trong phiên đồ họa trên máy AI-Gateway để mở cửa sổ đăng nhập Chromium."
   },
   "vertex_import": {
     "title": "Đăng nhập Vertex bằng JSON",

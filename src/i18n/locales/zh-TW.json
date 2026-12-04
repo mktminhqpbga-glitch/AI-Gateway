@@ -856,12 +856,15 @@
     "proxy_failed": "無法透過已設定的代理伺服器連線至 Muse。請檢查位址和憑證。",
     "session_unverified": "無法驗證 Muse 工作階段或工作區。請檢查連線後再試一次。",
     "failed": "未能完成瀏覽器登入。請檢查服務所在電腦的桌面工作階段後重試。",
-    "unconfigured": "請先設定 Muse Video 服務。",
-    "unavailable": "服務無法使用或需要更新。",
+    "unconfigured": "請在此電腦上啟動 Muse Video worker。此面板會自動更新。",
+    "unavailable": "Muse Video worker 已完成設定，但尚未回應。請重新啟動。",
     "local_only": "請在執行 AI-Gateway 的電腦上開啟本機管理頁面以登入。",
     "request_failed": "未能送出登入請求，請重試。",
     "open_browser": "開啟 Muse Web 登入",
-    "setup": "服務設定指南"
+    "setup": "服務設定指南",
+    "setup_command": "請在執行服務的電腦上，從 AI-Gateway 儲存庫目錄執行此命令。",
+    "copy_command": "複製 worker 指令",
+    "desktop_required": "請從 AI-Gateway 電腦的桌面工作階段啟動 worker，以開啟 Chromium 登入視窗。"
   },
   "vertex_import": {
     "title": "Vertex JSON 登入",

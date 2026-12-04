@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -23,8 +24,10 @@ import (
 
 const museVideoModel = "muse-web-video"
 const museVideoProvider = "muse-web"
+const museVideoLocalURL = "http://127.0.0.1:8765"
 
 var museVideoJobID = regexp.MustCompile(`^[a-f0-9]{32}$`)
+var museVideoLocalToken = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 type museVideoPlugin struct {
 	url   string
@@ -32,9 +35,29 @@ type museVideoPlugin struct {
 	http  *http.Client
 }
 
-func configuredMuseVideoPlugin() *museVideoPlugin {
+func (s *Server) configuredMuseVideoPlugin() *museVideoPlugin {
 	address := strings.TrimSpace(os.Getenv("MUSE_VIDEO_PLUGIN_URL"))
 	token := os.Getenv("MUSE_VIDEO_PLUGIN_TOKEN")
+	if address == "" && token == "" && s.configFilePath != "" {
+		configPath := s.configFilePath
+		if resolved, err := filepath.EvalSymlinks(configPath); err == nil {
+			configPath = resolved
+		}
+		path := filepath.Join(filepath.Dir(configPath), "muse-video", "plugin.token")
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 65 {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		token = strings.TrimSpace(string(raw))
+		if !museVideoLocalToken.MatchString(token) {
+			return nil
+		}
+		address = museVideoLocalURL
+	}
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" ||
 		u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || len(token) < 24 {
@@ -248,17 +271,17 @@ func (p *museVideoPlugin) download(ctx context.Context, store *tenantcli.Store, 
 }
 
 // museVideoLogin only opens a window on the machine running the local worker.
-func museVideoLogin(c *gin.Context) {
+func (s *Server) museVideoLogin(c *gin.Context) {
 	host, _, err := net.SplitHostPort(c.Request.RemoteAddr)
 	if err != nil || !net.ParseIP(host).IsLoopback() {
 		c.JSON(http.StatusForbidden, gin.H{"state": "local_only"})
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	plugin := configuredMuseVideoPlugin()
+	plugin := s.configuredMuseVideoPlugin()
 	if plugin == nil {
 		if c.Request.Method == http.MethodGet {
-			c.JSON(http.StatusOK, gin.H{"state": "unconfigured"})
+			c.JSON(http.StatusOK, gin.H{"state": "unconfigured", "setup_config_path": s.configFilePath})
 		} else {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"state": "unconfigured"})
 		}
@@ -272,11 +295,12 @@ func museVideoLogin(c *gin.Context) {
 		defer response.Body.Close()
 		if response.StatusCode == http.StatusOK || response.StatusCode == http.StatusAccepted || response.StatusCode == http.StatusConflict {
 			var status struct {
-				State string `json:"state"`
+				State            string `json:"state"`
+				DesktopAvailable *bool  `json:"desktop_available,omitempty"`
 			}
 			if json.NewDecoder(io.LimitReader(response.Body, 2048)).Decode(&status) == nil {
 				switch status.State {
-				case "idle", "queued", "opening", "open", "closed", "failed", "verifying", "ready", "needs_login", "proxy_failed", "session_unverified":
+				case "idle", "queued", "opening", "open", "closed", "failed", "verifying", "ready", "needs_login", "proxy_failed", "session_unverified", "desktop_required":
 					c.JSON(response.StatusCode, status)
 					return
 				}
@@ -284,7 +308,7 @@ func museVideoLogin(c *gin.Context) {
 		}
 	}
 	if c.Request.Method == http.MethodGet {
-		c.JSON(http.StatusOK, gin.H{"state": "unavailable"})
+		c.JSON(http.StatusOK, gin.H{"state": "unavailable", "setup_config_path": s.configFilePath})
 	} else {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"state": "unavailable"})
 	}

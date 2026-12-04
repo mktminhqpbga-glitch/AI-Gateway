@@ -15,7 +15,7 @@ from playwright.sync_api import sync_playwright
 
 from browser import SESSION_URL, SITE, MuseSessionError, create_video, launch, verify_session
 from browser_proxy import HTTPProxyRelay
-from worker import BrowserLogin, Jobs, ThreadingHTTPServer, load_browser_proxy, worker_http_handler
+from worker import BrowserLogin, Jobs, ThreadingHTTPServer, load_browser_proxy, local_plugin_token, worker_http_handler
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6ioAAAAASUVORK5CYII=")
 REFERENCE = "data:image/png;base64," + base64.b64encode(PNG).decode()
@@ -128,6 +128,42 @@ class WorkerTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 thread.join()
+
+    def test_headless_worker_reports_that_login_requires_a_desktop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            jobs = Jobs(Path(directory))
+            login = BrowserLogin(jobs.changed)
+            token = "test-muse-worker-token-long"
+            handler = worker_http_handler(jobs, token, login, desktop_available=False)
+            with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    url = f"http://127.0.0.1:{server.server_port}/login"
+                    headers = {"Authorization": "Bearer " + token}
+                    with urlopen(Request(url, headers=headers), timeout=2) as response:
+                        self.assertEqual(json.load(response), {"state": "idle", "desktop_available": False})
+                    with self.assertRaises(HTTPError) as blocked:
+                        urlopen(Request(url, method="POST", headers=headers), timeout=2)
+                    with blocked.exception as response:
+                        self.assertEqual(response.code, 409)
+                        self.assertEqual(json.load(response)["state"], "desktop_required")
+                    self.assertEqual(login.status(), "idle")
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    def test_auto_pairing_token_is_private_and_survives_worker_restarts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            token = local_plugin_token(state)
+            self.assertRegex(token, r"^[0-9a-f]{64}$")
+            path = state / "plugin.token"
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(local_plugin_token(state), token)
+            path.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "private"):
+                local_plugin_token(state)
 
     @staticmethod
     def raise_login_error():

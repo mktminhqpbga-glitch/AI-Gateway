@@ -858,12 +858,15 @@
     "proxy_failed": "설정된 프록시를 통해 Muse에 연결할 수 없습니다. 주소와 인증 정보를 확인하세요.",
     "session_unverified": "Muse 세션 또는 작업 공간을 확인할 수 없습니다. 연결을 확인하고 다시 시도하세요.",
     "failed": "로그인을 완료하지 못했습니다. 작업자의 데스크톱 세션을 확인한 후 다시 시도하세요.",
-    "unconfigured": "먼저 Muse Video 작업자를 설정하세요.",
-    "unavailable": "작업자를 사용할 수 없거나 업데이트가 필요합니다.",
+    "unconfigured": "이 컴퓨터에서 Muse Video 워커를 시작하세요. 이 패널은 자동으로 업데이트됩니다.",
+    "unavailable": "Muse Video 워커가 구성되었지만 응답하지 않습니다. 다시 시작하세요.",
     "local_only": "로그인하려면 AI-Gateway 컴퓨터에서 관리 패널을 여세요.",
     "request_failed": "로그인 요청을 보내지 못했습니다. 다시 시도하세요.",
     "open_browser": "Muse Web 로그인 열기",
-    "setup": "작업자 설정 안내"
+    "setup": "작업자 설정 안내",
+    "setup_command": "서버를 실행하는 컴퓨터의 AI-Gateway 저장소에서 이 명령을 실행하세요.",
+    "copy_command": "워커 명령 복사",
+    "desktop_required": "Chromium 로그인 창을 열려면 AI-Gateway 컴퓨터의 데스크톱 세션에서 워커를 시작하세요."
   },
   "vertex_import": {
     "title": "Vertex JSON 로그인",

@@ -858,12 +858,15 @@
     "proxy_failed": "Could not connect to Muse through the configured proxy. Check its address and credentials.",
     "session_unverified": "Could not verify the Muse session or workspace. Check the connection and try again.",
     "failed": "Could not complete browser login. Check the worker desktop session and try again.",
-    "unconfigured": "Configure the Muse Video worker first.",
-    "unavailable": "The worker is unavailable or needs an update.",
+    "unconfigured": "Start the Muse Video worker on this computer. This panel updates automatically.",
+    "unavailable": "The Muse Video worker is configured but is not responding. Start it again.",
     "local_only": "Open the management panel locally on the AI-Gateway machine to start login.",
     "request_failed": "Could not queue the login request. Please try again.",
     "open_browser": "Open Muse Web login",
-    "setup": "Worker setup guide"
+    "setup": "Worker setup guide",
+    "setup_command": "Run this command from the AI-Gateway repository on the computer that runs the server.",
+    "copy_command": "Copy worker command",
+    "desktop_required": "Start the worker from a desktop session on the AI-Gateway computer to open the Chromium sign-in window."
   },
   "vertex_import": {
     "title": "Vertex JSON Login",
