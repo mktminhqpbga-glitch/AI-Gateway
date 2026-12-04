@@ -639,6 +639,11 @@ export function MainLayout() {
       labelKey: 'nav_groups.gateway',
       items: [
         {
+          path: '/ai-agent',
+          labelKey: 'nav.ai_agent',
+          icon: sidebarIcons.quickStart,
+        },
+        {
           path: '/ai-providers',
           labelKey: 'nav.ai_providers',
           metaKey: 'nav_meta.ai_providers',

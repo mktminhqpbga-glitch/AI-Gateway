@@ -63,9 +63,17 @@ func sendError(c *gin.Context, err error) {
 	c.Header("Cache-Control", "no-store")
 	c.AbortWithStatusJSON(code, gin.H{"error": gin.H{"message": message}})
 }
+
+const maxTenantJSONBytes = 1_000_000
+const MaxTenantVideoChatJSONBytes = 20_000_000
+
 func bodyJSON(c *gin.Context, target any) bool {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1000000)
-	if c.Request.ContentLength > 1000000 {
+	return boundedBodyJSON(c, target, maxTenantJSONBytes)
+}
+
+func boundedBodyJSON(c *gin.Context, target any, limit int64) bool {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+	if c.Request.ContentLength > limit {
 		sendError(c, ErrInvalid)
 		return false
 	}
@@ -916,13 +924,16 @@ func (a *API) submit(c *gin.Context, modelID, kind, action string) {
 		sendError(c, e)
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1000000)
+	limit := int64(maxTenantJSONBytes)
+	if kind == "text" && action == "generate" {
+		limit = MaxTenantVideoChatJSONBytes
+	}
 	var body map[string]json.RawMessage
-	if !bodyJSON(c, &body) {
+	if !boundedBodyJSON(c, &body, limit) {
 		return
 	}
 	payload, e := json.Marshal(body)
-	if e != nil {
+	if e != nil || len(payload) > maxTenantJSONBytes && (limit == maxTenantJSONBytes || !hasBoundedInlineVideo(body, len(payload))) {
 		sendError(c, ErrInvalid)
 		return
 	}

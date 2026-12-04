@@ -1,0 +1,91 @@
+.page,
+.stack,
+.panel,
+.transcript {
+  display: grid;
+  gap: 1rem;
+}
+.page {
+  max-width: 1400px;
+  margin-inline: auto;
+}
+.layout {
+  display: grid;
+  grid-template-columns: minmax(210px, 1fr) minmax(0, 3fr);
+  gap: 1rem;
+  align-items: start;
+}
+.panel,
+.message {
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 1rem;
+  background: var(--bg-secondary);
+  min-width: 0;
+}
+.stack {
+  align-items: start;
+}
+.stack button {
+  justify-self: start;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: end;
+}
+.toolbar h2 {
+  flex: 1;
+  margin: 0;
+}
+.page label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.page input,
+.page select,
+.page textarea {
+  color: inherit;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 0.55rem;
+  max-width: 100%;
+  font: inherit;
+}
+.page textarea {
+  resize: vertical;
+}
+.transcript {
+  max-height: 55vh;
+  overflow-y: auto;
+  align-content: start;
+}
+.message header {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.message span,
+.message small {
+  color: var(--text-secondary);
+}
+.message p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.error {
+  color: var(--error-color, #bf3131);
+}
+.panel button[aria-pressed='true'] {
+  outline: 2px solid currentColor;
+}
+@media (max-width: 760px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+}

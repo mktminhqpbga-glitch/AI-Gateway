@@ -37,6 +37,9 @@ func (s *Server) setupTenantClientRoutes() {
 		}
 		payload["model"] = job.Snapshot.UpstreamModel
 		payload["stream"] = false
+		if job.Kind == "video" && job.Snapshot.Provider == museVideoProvider && job.Snapshot.UpstreamModel == museVideoModel {
+			return executeTenantMuseVideo(ctx, configuredMuseVideoPlugin(), store, job, payload)
+		}
 		if err := tenantReferenceData(store, job, payload); err != nil {
 			return nil, 0, "", err
 		}
@@ -63,7 +66,10 @@ func (s *Server) setupTenantClientRoutes() {
 			return nil, 0, "", err
 		}
 		maxBody := 1024 * 1024
-		if job.Action == "edit" {
+		if job.Kind == "text" && job.Action == "generate" {
+			// The tenant submission handler validates inline video before queueing.
+			maxBody = tenantcli.MaxTenantVideoChatJSONBytes + 64*1024
+		} else if job.Action == "edit" {
 			maxBody = 30 * 1024 * 1024
 		}
 		if len(body) > maxBody {
@@ -125,6 +131,9 @@ func (s *Server) setupTenantClientRoutes() {
 	}
 	a := tenantcli.NewAPI(store, executor)
 	a.MediaEnabled = func(m tenantcli.Model, action string) bool {
+		if m.Provider == museVideoProvider && m.UpstreamModel == museVideoModel {
+			return m.Kind == "video" && action == "generate" && m.PricingUnit == "request" && configuredMuseVideoPlugin() != nil
+		}
 		model := strings.ToLower(strings.TrimSpace(m.UpstreamModel))
 		if m.Kind == "video" {
 			if !strings.EqualFold(m.Provider, "xai") || action != "generate" {
@@ -206,6 +215,14 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			}
 		}
 		for i := range request.Models {
+			if request.Models[i].UpstreamModel == museVideoModel {
+				if request.Models[i].Kind != "video" || configuredMuseVideoPlugin() == nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "Model Muse Web cần plugin Muse Video đã cấu hình."})
+					return
+				}
+				request.Models[i].Provider = museVideoProvider
+				continue
+			}
 			provider, ok := providers[request.Models[i].UpstreamModel]
 			if !ok {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "Model không có trong danh mục CLI hiện tại: " + request.Models[i].UpstreamModel})
@@ -307,12 +324,15 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 		seen := map[string]bool{}
 		for _, item := range all {
 			id, _ := item["id"].(string)
-			if id == "" || seen[id] {
+			if id == "" || id == museVideoModel || seen[id] {
 				continue
 			}
 			seen[id] = true
 			provider, _ := item["owned_by"].(string)
 			items = append(items, gin.H{"id": id, "provider": provider, "image_generation": tenantImageEndpointSupportsModel(id)})
+		}
+		if configuredMuseVideoPlugin() != nil {
+			items = append(items, gin.H{"id": museVideoModel, "provider": museVideoProvider})
 		}
 		c.Header("Cache-Control", "no-store")
 		c.JSON(http.StatusOK, gin.H{"data": items, "note": "Chỉ danh mục có sẵn, chưa xác nhận khả năng tạo ảnh/video của từng model"})
