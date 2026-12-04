@@ -43,7 +43,8 @@ import (
 // It encapsulates the Gin engine, HTTP server, handlers, and configuration.
 type Server struct {
 	// engine is the Gin web framework engine instance.
-	engine *gin.Engine
+	engine      *gin.Engine
+	gatewayCore *gatewayCore
 
 	// server is the underlying HTTP server.
 	server *http.Server

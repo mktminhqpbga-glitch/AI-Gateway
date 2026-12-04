@@ -25,6 +25,13 @@ func connectionProbeBody(model, provider string) []byte {
 	return body
 }
 
+type connectionProbeTransport interface {
+	ChatCompletions(*gin.Context)
+	ImagesGenerations(*gin.Context)
+	VideosCreate(*gin.Context)
+	VideosRetrieve(*gin.Context)
+}
+
 // TestAIConnection uses the same authenticated model routing as normal requests.
 func (s *Server) TestAIConnection(c *gin.Context) {
 	var request struct {
@@ -37,15 +44,21 @@ func (s *Server) TestAIConnection(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Model không hợp lệ"})
 		return
 	}
-	if s.handlers == nil {
+	catalog, err := s.tenantCoreCatalog(c.Request.Context())
+	if err != nil {
 		log.WithFields(log.Fields{"component": "connection_test", "stage": "handler_initialization", "model": request.Model, "reason": "handler_unavailable", "result": "failed"}).Warn("AI connection test failed")
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "CLI chưa sẵn sàng"})
 		return
 	}
-	handler := openai.NewOpenAIAPIHandler(s.handlers)
+	var handler connectionProbeTransport
+	if s.gatewayCore != nil {
+		handler = s.gatewayCore
+	} else {
+		handler = openai.NewOpenAIAPIHandler(s.handlers)
+	}
 	found := false
 	provider := "unknown"
-	for _, item := range handler.Models() {
+	for _, item := range catalog {
 		if item["id"] == request.Model {
 			found = true
 			if name, ok := item["owned_by"].(string); ok && name != "" {
@@ -109,7 +122,7 @@ func (s *Server) TestAIConnection(c *gin.Context) {
 		"stage": stage, "reason": reason})
 }
 
-func runConnectionProbe(ctx context.Context, handler *openai.OpenAIAPIHandler, model, provider, kind string) (status int, stage string, valid bool) {
+func runConnectionProbe(ctx context.Context, handler connectionProbeTransport, model, provider, kind string) (status int, stage string, valid bool) {
 	switch kind {
 	case "image":
 		body, _ := json.Marshal(gin.H{"model": model, "prompt": "A red circle on a white background.", "n": 1})

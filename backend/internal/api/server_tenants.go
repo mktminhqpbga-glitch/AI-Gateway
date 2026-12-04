@@ -38,12 +38,17 @@ func (s *Server) setupTenantClientRoutes() {
 		payload["model"] = job.Snapshot.UpstreamModel
 		payload["stream"] = false
 		if job.Kind == "video" && job.Snapshot.Provider == museVideoProvider && job.Snapshot.UpstreamModel == museVideoModel {
-			return executeTenantMuseVideo(ctx, s.configuredMuseVideoPlugin(), store, job, payload)
+			return executeTenantMuseVideo(ctx, s.tenantMuseVideoPlugin(), store, job, payload)
 		}
 		if err := tenantReferenceData(store, job, payload); err != nil {
 			return nil, 0, "", err
 		}
 		if job.Kind == "video" {
+			if s.gatewayCore != nil {
+				// A native upstream receipt cannot safely restore its selected credential
+				// over the public HTTP API. Preserve the job for manual reconciliation.
+				return nil, 0, job.UpstreamJobID, fmt.Errorf("native video receipt is unavailable in Gateway mode")
+			}
 			return executeTenantVideo(ctx, handler, store, job, payload)
 		}
 		var path string
@@ -73,31 +78,40 @@ func (s *Server) setupTenantClientRoutes() {
 		if len(body) > maxBody && job.InputBlobBytes == 0 {
 			return nil, 0, "", fmt.Errorf("request too large")
 		}
-		rec := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(rec)
+		var raw []byte
+		var status int
 		traceCtx := store.TraceContext(ctx, job.ID)
-		req, err := http.NewRequestWithContext(traceCtx, http.MethodPost, path, bytes.NewReader(body))
-		if err != nil {
-			return nil, 0, "", err
-		}
-		req.Header.Set("Content-Type", "application/json")
-		c.Request = req
-		c.Set("userApiKey", "tenant:"+job.KeyID)
-		c.Set("accessProvider", "tenant-native")
-		if job.Kind == "text" {
-			handler.ChatCompletions(c)
-		} else if job.Action == "edit" {
-			handler.ImagesEdits(c)
+		if s.gatewayCore != nil {
+			raw, status, err = s.gatewayCore.execute(traceCtx, http.MethodPost, path, body)
+			if err != nil {
+				return nil, 0, "", err
+			}
 		} else {
-			handler.ImagesGenerations(c)
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			req, err := http.NewRequestWithContext(traceCtx, http.MethodPost, path, bytes.NewReader(body))
+			if err != nil {
+				return nil, 0, "", err
+			}
+			req.Header.Set("Content-Type", "application/json")
+			c.Request = req
+			c.Set("userApiKey", "tenant:"+job.KeyID)
+			c.Set("accessProvider", "tenant-native")
+			if job.Kind == "text" {
+				handler.ChatCompletions(c)
+			} else if job.Action == "edit" {
+				handler.ImagesEdits(c)
+			} else {
+				handler.ImagesGenerations(c)
+			}
+			if rec.Body.Len() > gatewayResponseLimit {
+				return nil, 0, "", fmt.Errorf("upstream response too large")
+			}
+			raw, status = rec.Body.Bytes(), rec.Code
 		}
-		if rec.Code < 200 || rec.Code >= 300 {
-			return nil, 0, "", fmt.Errorf("upstream HTTP %d", rec.Code)
+		if status < 200 || status >= 300 {
+			return nil, 0, "", fmt.Errorf("upstream HTTP %d", status)
 		}
-		if rec.Body.Len() > 32*1024*1024 {
-			return nil, 0, "", fmt.Errorf("upstream response too large")
-		}
-		raw := append([]byte(nil), rec.Body.Bytes()...)
 		var response map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &response); err != nil {
 			return nil, 0, "", err
@@ -130,10 +144,10 @@ func (s *Server) setupTenantClientRoutes() {
 	a := tenantcli.NewAPI(store, executor)
 	a.MediaEnabled = func(m tenantcli.Model, action string) bool {
 		if m.Provider == museVideoProvider && m.UpstreamModel == museVideoModel {
-			return m.Kind == "video" && action == "generate" && m.PricingUnit == "request" && s.configuredMuseVideoPlugin() != nil
+			return m.Kind == "video" && action == "generate" && m.PricingUnit == "request" && s.tenantMuseVideoPlugin() != nil
 		}
 		if m.Kind == "video" {
-			return action == "generate" && tenantVideoEndpointSupportsModel(m.Provider, m.UpstreamModel)
+			return action == "generate" && s.gatewayCore == nil && tenantVideoEndpointSupportsModel(m.Provider, m.UpstreamModel)
 		}
 		return m.Kind == "image" && action == "edit" && tenantImageEndpointSupportsModel(m.UpstreamModel)
 	}
@@ -190,11 +204,11 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Dữ liệu tạo tài khoản không hợp lệ"})
 			return
 		}
-		if s.handlers == nil {
+		catalog, err := s.tenantCoreCatalog(c.Request.Context())
+		if err != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Chưa thể xác minh model từ CLI"})
 			return
 		}
-		catalog := openai.NewOpenAIAPIHandler(s.handlers).Models()
 		providers := make(map[string]string, len(catalog))
 		for _, entry := range catalog {
 			modelID, _ := entry["id"].(string)
@@ -205,7 +219,7 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 		}
 		for i := range request.Models {
 			if request.Models[i].UpstreamModel == museVideoModel {
-				if request.Models[i].Kind != "video" || s.configuredMuseVideoPlugin() == nil {
+				if request.Models[i].Kind != "video" || s.tenantMuseVideoPlugin() == nil {
 					c.JSON(http.StatusBadRequest, gin.H{"error": "Model Muse Web cần plugin Muse Video đã cấu hình."})
 					return
 				}
@@ -223,6 +237,10 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			// that are guaranteed to fail local handler validation.
 			if request.Models[i].Kind == "image" && !tenantImageEndpointSupportsModel(request.Models[i].UpstreamModel) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "Model này không hỗ trợ endpoint tạo ảnh hiện tại; hãy chọn model ảnh đã xác minh."})
+				return
+			}
+			if request.Models[i].Kind == "video" && s.gatewayCore != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Bản thử cổng ra hiện hỗ trợ Muse Video cho tác vụ video của khách hàng."})
 				return
 			}
 			if request.Models[i].Kind == "video" && !tenantVideoEndpointSupportsModel(provider, request.Models[i].UpstreamModel) {
@@ -308,11 +326,11 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 	// Catalog entries are discovery-only: admins must explicitly configure
 	// tenant kind, pool, price and enable status before granting access.
 	group.GET("/catalog", func(c *gin.Context) {
-		if s.handlers == nil {
+		all, err := s.tenantCoreCatalog(c.Request.Context())
+		if err != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Danh mục CLI chưa sẵn sàng"})
 			return
 		}
-		all := openai.NewOpenAIAPIHandler(s.handlers).Models()
 		items := make([]gin.H, 0, len(all))
 		seen := map[string]bool{}
 		for _, item := range all {
@@ -322,9 +340,9 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			}
 			seen[id] = true
 			provider, _ := item["owned_by"].(string)
-			items = append(items, gin.H{"id": id, "provider": provider, "image_generation": tenantImageEndpointSupportsModel(id), "video_generation": openai.SupportsVideoGeneration(id), "tenant_video_generation": tenantVideoEndpointSupportsModel(provider, id)})
+			items = append(items, gin.H{"id": id, "provider": provider, "image_generation": tenantImageEndpointSupportsModel(id), "video_generation": openai.SupportsVideoGeneration(id), "tenant_video_generation": s.gatewayCore == nil && tenantVideoEndpointSupportsModel(provider, id)})
 		}
-		if s.configuredMuseVideoPlugin() != nil {
+		if s.tenantMuseVideoPlugin() != nil {
 			items = append(items, gin.H{"id": museVideoModel, "provider": museVideoProvider,
 				"video_generation": false, "tenant_video_generation": true})
 		}
