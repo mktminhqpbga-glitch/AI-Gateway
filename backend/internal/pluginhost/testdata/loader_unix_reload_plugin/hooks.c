@@ -1,6 +1,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #ifndef PLUGIN_VERSION
@@ -123,6 +124,23 @@ static const cliproxy_test_host_api* cliproxy_test_stored_host = NULL;
 
 void cliproxyTestStoreHost(const void* host) {
 	cliproxy_test_stored_host = (const cliproxy_test_host_api*)host;
+}
+
+int cliproxyTestLog(const uint8_t* request, size_t size, cliproxy_test_buffer* out) {
+	const cliproxy_test_host_api* host = cliproxy_test_stored_host;
+	cliproxy_test_buffer reply = {0};
+	int rc = host->call(host->host_ctx, "host.log", request, size, &reply);
+	if (reply.ptr != NULL) {
+		out->ptr = malloc(reply.len);
+		if (out->ptr != NULL) {
+			memcpy(out->ptr, reply.ptr, reply.len);
+			out->len = reply.len;
+		} else {
+			rc = 1;
+		}
+		host->free_buffer(reply.ptr, reply.len);
+	}
+	return rc;
 }
 
 void cliproxyTestOnShutdown(void) {
