@@ -839,8 +839,12 @@ func (a *API) ClientRoutes(g *gin.RouterGroup) {
 				continue
 			}
 			editReady := a.MediaEnabled != nil && a.MediaEnabled(m, "edit")
-			data = append(data, gin.H{"id": m.ID, "object": "model", "type": m.Kind, "provider": m.Provider, "price_credits": m.PriceCredits, "pricing_unit": m.PricingUnit, "default": isDefault,
-				"tenant_generation_available": generationAvailable, "reference_upload_available": editReady || mediaReady && a.videoReferencesEnabled(m)})
+			entry := gin.H{"id": m.ID, "object": "model", "type": m.Kind, "provider": m.Provider, "price_credits": m.PriceCredits, "pricing_unit": m.PricingUnit, "default": isDefault,
+				"tenant_generation_available": generationAvailable, "reference_upload_available": editReady || mediaReady && a.videoReferencesEnabled(m)}
+			if config := tenantMediaModelInfo(m); generationAvailable && config != nil {
+				entry["modelInfo"] = config
+			}
+			data = append(data, entry)
 		}
 		c.JSON(200, gin.H{"object": "list", "data": data})
 	})

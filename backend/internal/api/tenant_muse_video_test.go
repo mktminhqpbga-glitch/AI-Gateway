@@ -47,9 +47,10 @@ func TestMuseVideoPluginTenantRoute(t *testing.T) {
 			}
 			if err := json.NewDecoder(r.Body).Decode(&params); err != nil ||
 				!strings.Contains(params.Prompt, "A red circle") ||
+				!strings.Contains(params.Prompt, "seconds=4, aspect_ratio=9:16, resolution=720p") ||
 				!strings.Contains(params.Prompt, "[image1] is attachment 1. [image2] is attachment 2.") ||
 				!slices.Equal(params.References, expected) {
-				t.Error("worker did not receive references in the API's declared order")
+				t.Error("worker did not receive media settings or references in the API's declared order")
 			}
 			if posts.Add(1) != 1 {
 				t.Error("job was submitted more than once")
@@ -104,6 +105,16 @@ func TestMuseVideoPluginTenantRoute(t *testing.T) {
 		len(routes.Data) != 1 || !routes.Data[0].Generate || !routes.Data[0].References {
 		t.Fatalf("Muse video capability must advertise image references: %s", capabilities.Body)
 	}
+	models := call(http.MethodGet, "/v1/tenant/models?available=true", customer.APIKey, "")
+	if models.Code != http.StatusOK || !bytes.Contains(models.Body.Bytes(), []byte(`"field":"museSeconds"`)) ||
+		bytes.Contains(models.Body.Bytes(), []byte(`"durationResolutionMap"`)) {
+		t.Fatalf("Muse should expose prompt preferences, got %d %s", models.Code, models.Body)
+	}
+	endpoint := "/v1/tenant/models/" + customer.Models[0].ID + "/video/generate"
+	invalid := call(http.MethodPost, endpoint, customer.APIKey, `{"prompt":"Test","duration":16}`)
+	if invalid.Code != http.StatusBadRequest || posts.Load() != 0 || server.tenantAPI.Store.Usage(customer.User.ID, customer.Key.ID) != 0 {
+		t.Fatalf("invalid media settings must fail before dispatch or reservation, got %d %s", invalid.Code, invalid.Body)
+	}
 	// Upload the two images in one order and request them in the opposite order.
 	firstMedia, err := server.tenantAPI.Store.PutMedia(customer.User.ID, customer.Key.ID, "", bytes.NewReader(first), 100)
 	if err != nil {
@@ -113,9 +124,9 @@ func TestMuseVideoPluginTenantRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := fmt.Sprintf(`{"prompt":"A red circle","seconds":"4","aspect_ratio":"9:16","resolution":"720p","references":[%q,%q]}`,
+	request := fmt.Sprintf(`{"prompt":"A red circle","duration":4,"aspect_ratio":"9:16","quality":"720p","references":[%q,%q]}`,
 		secondMedia.ID, firstMedia.ID)
-	rec := call(http.MethodPost, "/v1/tenant/models/"+customer.Models[0].ID+"/video/generate", customer.APIKey, request)
+	rec := call(http.MethodPost, endpoint, customer.APIKey, request)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("submitting Muse job failed: HTTP %d %s", rec.Code, rec.Body)
 	}

@@ -643,6 +643,15 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 		if len(payload["prompt"]) == 0 && len(payload["messages"]) == 0 {
 			return ErrInvalid
 		}
+		if settingsKind(m) != noMediaSettings {
+			if err := normalizeTenantMediaSettings(m, payload); err != nil {
+				return err
+			}
+			input, e = json.Marshal(payload)
+			if e != nil || len(input) > 1000000 {
+				return ErrInvalid
+			}
+		}
 		if kind == "video" || action == "edit" {
 			// Media references must be uploaded and scoped before reservation;
 			// provider URLs and inline data would bypass ownership and size checks.

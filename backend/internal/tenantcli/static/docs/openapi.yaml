@@ -49,6 +49,7 @@ paths:
   /v1/tenant/models:
     get:
       summary: List models available to a tenant
+      description: Models with verified media inputs include Toonflow modelInfo. GPT Image lists sizes, ratios and quality. Grok Video lists duration, resolution and ratio combinations. Muse Web lists prompt preferences, so its delivered video can differ from the requested settings.
       security: [{tenantKey: []}]
       responses:
         '200': {description: Filtered models}
@@ -56,7 +57,7 @@ paths:
   /v1/tenant/models/{model}/{kind}/{action}:
     post:
       summary: Submit tenant model job
-      description: Text and image generation are available. xAI video models and verified image edit models accept uploaded reference IDs. Unsupported media models return 501 before submission.
+      description: Text and image generation are available. Verified image and video adapters accept uploaded reference IDs. Media settings depend on the selected model. Muse Web sends them in the prompt. Unsupported media models return 501 before submission.
       security: [{tenantKey: []}]
       parameters:
         - {name: model, in: path, required: true, schema: {type: string}}
@@ -73,8 +74,19 @@ paths:
                 prompt: {type: string}
                 messages: {type: array, items: {type: object}}
                 references: {type: array, items: {type: string, description: ID returned by POST /v1/tenant/media}}
+                aspect_ratio: {type: string, examples: ['16:9', '9:16', '3:2']}
+                size: {type: string, description: Image dimensions or a supported resolution label, examples: ['1536x1024', '2K']}
+                quality: {type: string, description: GPT Image quality low, medium or high. For supported video models, an alias for resolution.}
+                resolution: {type: string, description: Model-specific resolution, examples: ['1K', '2K', '720p']}
+                seconds:
+                  description: Video duration in seconds. A whole number or its string representation is accepted.
+                  oneOf: [{type: integer}, {type: string}]
+                duration:
+                  description: Alias for seconds on supported video models. Both fields must agree if supplied together.
+                  oneOf: [{type: integer}, {type: string}]
       responses:
         '202': {description: Queued job ID}
+        '400': {description: Invalid or conflicting media settings}
         '403': {description: Model denied}
         '409': {description: Duplicate request conflict}
         '429': {description: Quota exceeded}
