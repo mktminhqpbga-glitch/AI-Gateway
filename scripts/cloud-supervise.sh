@@ -37,21 +37,6 @@ if [[ ! "$port" =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
   exit 2
 fi
 base_url="http://127.0.0.1:$port"
-go_binary=$(python3 - "$tools_dir" <<'PY'
-import os, re, sys
-from pathlib import Path
-installed = []
-for binary in Path(sys.argv[1]).glob("go-*/go/bin/go"):
-    match = re.fullmatch(r"go-(\d+)\.(\d+)\.(\d+)", binary.parents[2].name)
-    if match and os.access(binary, os.X_OK):
-        installed.append((tuple(map(int, match.groups())), binary))
-if installed:
-    print(max(installed)[1])
-PY
-)
-if [[ -x "$go_binary" ]]; then
-  PATH="$(dirname "$go_binary"):$PATH"
-fi
 export PATH="$tools_dir/bin:$PATH"
 export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}" GOMODCACHE="$tools_dir/go-mod" GOCACHE="$tools_dir/go-cache" GOPATH="$tools_dir/go-work"
 export BUN_INSTALL_CACHE_DIR="$tools_dir/bun-cache" XDG_CONFIG_HOME="$tools_dir/bun-config"
@@ -172,12 +157,18 @@ refresh_latest() {
 }
 
 build_candidate() {
-  local target=$1 build_date
+  local target=$1 build_date go_binary
   git -C "$repo" archive "$target" | tar -xf - -C "$stage" || return 1
+  if [[ -f "$stage/scripts/install-go.py" ]]; then
+    go_binary=$(python3 "$stage/scripts/install-go.py" "$stage/backend/go.mod" "$tools_dir") || return 1
+  else
+    go_binary=$(command -v go) || { echo 'This source revision requires Go on PATH.' >&2; return 1; }
+  fi
+  printf 'Building with %s\n' "$go_binary"
   (cd "$stage" && bun install --frozen-lockfile && VERSION="$target" bun run build) || return 1
   build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ) || return 1
   (cd "$stage/backend" &&
-    GOPROXY='https://proxy.golang.org|direct' go build -buildvcs=false -mod=readonly -p 4 \
+    GOPROXY='https://proxy.golang.org|direct' "$go_binary" build -buildvcs=false -mod=readonly -p 4 \
       -ldflags "-X main.Version=$branch-${target:0:7} -X main.Commit=$target -X main.BuildDate=$build_date" \
       -o "$stage/cli-proxy-api" ./cmd/server)
 }

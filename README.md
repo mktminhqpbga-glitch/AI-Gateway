@@ -149,7 +149,7 @@ Issues and PRs are welcome. Include reproduction steps, backend and UI versions,
 
 ### Bật cập nhật từ web trên Mac hoặc Linux
 
-Nếu trang **Hệ thống** hiện `dev` hoặc `source-…` và yêu cầu bật trình giám sát, hãy chuyển sang cách chạy dưới đây một lần. Chuẩn bị Git, Python 3, Bun và Go 1.26.11 trở lên. Dừng tiến trình AI-Gateway cũ đang giữ cổng trước khi chạy lệnh. Từ thư mục repo đang chứa `runtime/config.yaml`:
+Nếu trang **Hệ thống** hiện `dev` hoặc `source-…` và yêu cầu bật trình giám sát, hãy chuyển sang cách chạy dưới đây một lần. Chuẩn bị Git, Python 3 và Bun. Dừng tiến trình AI-Gateway cũ đang giữ cổng trước khi chạy lệnh. Từ thư mục repo đang chứa `runtime/config.yaml`:
 
 ```bash
 git fetch --no-tags origin refs/heads/work &&
@@ -190,7 +190,7 @@ chạy, và khởi động lại bản trước nếu ứng viên không lên. N
 `update/build.log` trong runtime. Checkout Git và dữ liệu tenant được giữ ở chỗ
 cũ. Mỗi bản quản lý phục vụ giao diện từ thư mục build của chính nó.
 
-Các bản build backend cần Go 1.26.11 trở lên. Trình giám sát mới chọn bản Go mới nhất trong thư mục `tools/go-*/go/bin` và dùng cơ chế chọn toolchain tự động khi cần. Nếu trình giám sát cũ vẫn ghim Go 1.26.10 với `GOTOOLCHAIN=local`, tải và khởi động lại script theo bước trên trước khi bấm cập nhật.
+Trình giám sát tìm Go đáp ứng phiên bản trong `backend/go.mod`, kể cả Go cài trong `/usr/local/go` hoặc Homebrew trên Mac. Nếu thiếu, trình giám sát tải gói Go chính thức, kiểm tra SHA-256 và lưu trong `runtime/update-tools` hoặc thư mục công cụ đã chỉ định. Nếu trình giám sát cũ báo `go: command not found`, tải lại script theo bước trên.
 
 Khóa API tenant phát hành mới hiển thị trong trang **Khách hàng & API → Tài
 khoản API**. Sao lưu tệp `tenants.db.key` cùng cơ sở dữ liệu tenant và bảo vệ
