@@ -27,11 +27,30 @@ paths:
         '404': {description: Model missing or not granted}
   /v1/chat/completions:
     post:
-      summary: Existing legacy endpoint; tenant keys currently fail closed
-      description: The asynchronous native tenant executor is not yet wire-compatible with streaming and synchronous OpenAI chat; agw_ keys currently return HTTP 501 without forwarding upstream.
+      summary: Analyze text and attachments with a granted tenant model
+      description: |
+        Choose the model in each request. Put the prompt and all attachments in
+        the user message's content array, in the order the model should read them.
+        The response is an OpenAI-compatible chat completion.
+
+        Use image_url.url for inline images, file.file_data for inline
+        documents, and video_url.url for an inline video on a compatible
+        Gemini model. Inline media uses a base64 data URL with its MIME type.
+        PDF support depends on the model. UTF-8 TXT and Markdown files named
+        with the appropriate extension are passed as text.
+
+        For video analysis with sound, send the original video with its audio
+        track. With a GPT model that supports images, send multiple frames as
+        separate image_url parts. Frames carry no audio.
+
+        The total JSON request limit is 20 MB for inline attachments, including
+        base64 overhead, and 1 MB for text-only requests. The server or provider
+        may apply a lower limit.
       security: [{tenantKey: []}]
       responses:
-        '501': {description: Tenant synchronous adapter not yet verified}
+        '200': {description: Chat completion}
+        '400': {description: Invalid request or attachments unsupported by the selected model}
+        '413': {description: Request exceeds the size limit}
   /v1/images/generations:
     post:
       summary: Existing legacy endpoint; tenant keys currently fail closed

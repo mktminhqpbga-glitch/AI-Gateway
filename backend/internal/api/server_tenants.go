@@ -69,7 +69,8 @@ func (s *Server) setupTenantClientRoutes() {
 		if job.Action == "edit" {
 			maxBody = 30 * 1024 * 1024
 		}
-		if len(body) > maxBody {
+		// Large chat inputs have already been bounded and validated by Store.Submit.
+		if len(body) > maxBody && job.InputBlobBytes == 0 {
 			return nil, 0, "", fmt.Errorf("request too large")
 		}
 		rec := httptest.NewRecorder()

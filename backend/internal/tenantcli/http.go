@@ -45,6 +45,9 @@ func sendError(c *gin.Context, err error) {
 	case errors.Is(err, ErrForbidden):
 		code = http.StatusForbidden
 		message = err.Error()
+	case errors.Is(err, errChatRequestTooLarge), errors.Is(err, errTextRequestTooLarge):
+		code = http.StatusRequestEntityTooLarge
+		message = err.Error()
 	case errors.Is(err, ErrInvalid):
 		code = http.StatusBadRequest
 		message = err.Error()
@@ -65,8 +68,8 @@ func sendError(c *gin.Context, err error) {
 	c.AbortWithStatusJSON(code, gin.H{"error": gin.H{"message": message}})
 }
 func bodyJSON(c *gin.Context, target any) bool {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1000000)
-	if c.Request.ContentLength > 1000000 {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, defaultRequestBytes)
+	if c.Request.ContentLength > defaultRequestBytes {
 		sendError(c, ErrInvalid)
 		return false
 	}
@@ -935,9 +938,14 @@ func (a *API) submit(c *gin.Context, modelID, kind, action string) {
 		sendError(c, e)
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1000000)
 	var body map[string]json.RawMessage
-	if !bodyJSON(c, &body) {
+	var bodyOK bool
+	if kind == "text" {
+		bodyOK = readChatJSON(c, &body)
+	} else {
+		bodyOK = bodyJSON(c, &body)
+	}
+	if !bodyOK {
 		return
 	}
 	payload, e := json.Marshal(body)

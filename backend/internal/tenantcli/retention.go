@@ -48,7 +48,8 @@ func (s *Store) PruneTasks(now time.Time, limit int64) error {
 			if j.ArchiveExpired {
 				return nil
 			}
-			total += int64(len(v))
+			size := int64(len(v)) + j.InputBlobBytes
+			total += size
 			if !taskCanExpire(j) {
 				return nil
 			}
@@ -56,7 +57,7 @@ func (s *Store) PruneTasks(now time.Time, limit int64) error {
 			if err != nil {
 				return err
 			}
-			item := candidate{string(k), at, int64(len(v))}
+			item := candidate{string(k), at, size}
 			if !at.After(now.Add(-TaskRetention)) {
 				expired = append(expired, item)
 			} else {
@@ -79,6 +80,12 @@ func (s *Store) PruneTasks(now time.Time, limit int64) error {
 			}
 			j.ArchiveExpired = true
 			j.Input, j.Output, j.Dispatches, j.Timeline = nil, nil, nil, nil
+			if j.InputBlobBytes != 0 {
+				if err := tx.Bucket([]byte(chatInputsBucket)).Delete([]byte(j.ID)); err != nil {
+					return err
+				}
+				j.InputBlobBytes = 0
+			}
 			j.Error = ""
 			j.UpstreamAuthID = ""
 			if err := save(tx, "jobs", []byte(j.ID), j); err != nil {
@@ -115,9 +122,10 @@ func (s *Store) TaskStorage() (TaskStorage, error) {
 			if j.ArchiveExpired {
 				return nil
 			}
-			out.Bytes += int64(len(v))
+			size := int64(len(v)) + j.InputBlobBytes
+			out.Bytes += size
 			if !taskCanExpire(j) {
-				out.ActiveBytes += int64(len(v))
+				out.ActiveBytes += size
 			}
 			return nil
 		})

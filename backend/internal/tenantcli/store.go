@@ -93,6 +93,7 @@ type Job struct {
 	Idempotency    string          `json:"idempotency"`
 	PayloadHash    string          `json:"hash"`
 	Input          json.RawMessage `json:"input"`
+	InputBlobBytes int64           `json:"input_blob_bytes,omitempty"`
 	Output         json.RawMessage `json:"output,omitempty"`
 	Error          string          `json:"error,omitempty"`
 	Snapshot       Model           `json:"snapshot"`
@@ -135,7 +136,7 @@ type Store struct {
 	mediaMu  sync.Mutex
 }
 
-var bucketNames = []string{"users", "keys", "models", "grants", "defaults", "prices", "jobs", "idempotency", "plugins", "files", "billing", "key_grants", "key_defaults", "request_logs", keySecretsBucket}
+var bucketNames = []string{"users", "keys", "models", "grants", "defaults", "prices", "jobs", "idempotency", "plugins", "files", "billing", "key_grants", "key_defaults", "request_logs", keySecretsBucket, chatInputsBucket}
 
 func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -540,28 +541,35 @@ func (s *Store) Jobs(userID string) ([]Job, error) {
 	return out, nil
 }
 func (s *Store) GetJob(userID, jobID string) (Job, error) {
+	return s.getJob(userID, "", jobID)
+}
+
+func (s *Store) GetJobForKey(userID, keyID, jobID string) (Job, error) {
+	if userID == "" || keyID == "" {
+		return Job{}, ErrNotFound
+	}
+	return s.getJob(userID, keyID, jobID)
+}
+
+func (s *Store) getJob(userID, keyID, jobID string) (Job, error) {
 	var job Job
-	e := s.db.View(func(tx *bolt.Tx) error {
+	err := s.db.View(func(tx *bolt.Tx) error {
 		var err error
 		job, err = load[Job](tx, "jobs", []byte(jobID))
 		if err != nil {
 			return err
 		}
-		if userID != "" && userID != job.UserID {
+		if userID != "" && userID != job.UserID || keyID != "" && keyID != job.KeyID {
 			return ErrNotFound
+		}
+		// Customer task polling only needs status and output.
+		if keyID == "" && job.InputBlobBytes != 0 {
+			return loadChatInput(tx, &job)
 		}
 		return nil
 	})
-	return job, e
-}
-
-func (s *Store) GetJobForKey(userID, keyID, jobID string) (Job, error) {
-	job, err := s.GetJob(userID, jobID)
 	if err != nil {
 		return Job{}, err
-	}
-	if job.KeyID != keyID {
-		return Job{}, ErrNotFound
 	}
 	return job, nil
 }
@@ -593,7 +601,14 @@ func credit(m Model, units int64) int64 {
 	return units * m.PriceCredits
 }
 func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey string, input []byte) (Job, error) {
-	if len(requestKey) < 8 || len(requestKey) > 128 || len(input) > 1000000 || len(input) == 0 {
+	if len(requestKey) < 8 || len(requestKey) > 128 || len(input) == 0 {
+		return Job{}, ErrInvalid
+	}
+	if kind == "text" {
+		if len(input) > maxChatRequestBytes {
+			return Job{}, errChatRequestTooLarge
+		}
+	} else if len(input) > defaultRequestBytes {
 		return Job{}, ErrInvalid
 	}
 	if err := validateStoredRequest(input); err != nil {
@@ -643,12 +658,30 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 		if len(payload["prompt"]) == 0 && len(payload["messages"]) == 0 {
 			return ErrInvalid
 		}
+		if kind == "text" {
+			hasFile, changed, err := prepareChatAttachments(payload, m.Provider)
+			if err != nil {
+				return err
+			}
+			if !hasFile && len(input) > defaultRequestBytes {
+				return errTextRequestTooLarge
+			}
+			if changed {
+				input, err = json.Marshal(payload)
+				if err != nil {
+					return err
+				}
+				if len(input) > maxChatRequestBytes {
+					return errChatRequestTooLarge
+				}
+			}
+		}
 		if settingsKind(m) != noMediaSettings {
 			if err := normalizeTenantMediaSettings(m, payload); err != nil {
 				return err
 			}
 			input, e = json.Marshal(payload)
-			if e != nil || len(input) > 1000000 {
+			if e != nil || len(input) > defaultRequestBytes {
 				return ErrInvalid
 			}
 		}
@@ -704,7 +737,7 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 				return e
 			}
 			if !j.ArchiveExpired {
-				retainedBytes += int64(len(v))
+				retainedBytes += int64(len(v)) + j.InputBlobBytes
 			}
 			if j.UserID != identity.User.ID || !strings.HasPrefix(j.CreatedAt, time.Now().UTC().Format("2006-01")) {
 				return nil
@@ -732,13 +765,22 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 			return ErrQuota
 		}
 		j := Job{ID: id(), UserID: identity.User.ID, KeyID: identity.Key.ID, ModelID: m.ID, Kind: kind, Action: action, PoolID: m.PoolID, Status: "queued", Idempotency: requestKey, PayloadHash: payloadHash, Input: input, Snapshot: m, Reserved: reserved, UnitPrice: m.PriceCredits, PriceUnit: m.PricingUnit, MaxUnits: m.MaxUnits, CreatedAt: timestamp(), UpdatedAt: timestamp()}
+		if kind == "text" && len(input) > defaultRequestBytes {
+			j.InputBlobBytes = int64(len(input))
+			j.Input = nil
+		}
 		transition(&j, "queued")
 		raw, err := json.Marshal(j)
 		if err != nil {
 			return err
 		}
-		if retainedBytes+int64(len(raw)) > TaskStorageLimit {
+		if retainedBytes+int64(len(raw))+j.InputBlobBytes > TaskStorageLimit {
 			return ErrStorageCapacity
+		}
+		if j.InputBlobBytes != 0 {
+			if err := tx.Bucket([]byte(chatInputsBucket)).Put([]byte(j.ID), input); err != nil {
+				return err
+			}
 		}
 		if e = save(tx, "jobs", []byte(j.ID), j); e != nil {
 			return e
@@ -799,12 +841,26 @@ func (s *Store) Claim() (*Job, error) {
 			if e = save(tx, "jobs", []byte(j.ID), j); e != nil {
 				return e
 			}
+			if j.InputBlobBytes != 0 {
+				if err := loadChatInput(tx, &j); err != nil {
+					return err
+				}
+			}
 			result = &j
 			return nil
 		}
 		return nil
 	})
 	return result, e
+}
+
+func loadChatInput(tx *bolt.Tx, job *Job) error {
+	raw := tx.Bucket([]byte(chatInputsBucket)).Get([]byte(job.ID))
+	if int64(len(raw)) != job.InputBlobBytes {
+		return errors.New("tenant chat input is missing or incomplete")
+	}
+	job.Input = append(json.RawMessage(nil), raw...)
+	return nil
 }
 
 // SaveVideoReceipt commits the upstream ID and selected credential before the
