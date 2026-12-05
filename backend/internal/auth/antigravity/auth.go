@@ -214,27 +214,35 @@ func defaultAntigravityTierID(loadResp map[string]any) string {
 }
 
 // BuildAuthURL generates the OAuth authorization URL.
-func (o *AntigravityAuth) BuildAuthURL(state, redirectURI string) string {
+func (o *AntigravityAuth) BuildAuthURL(state, redirectURI string) (string, error) {
+	clientID, _, err := OAuthClientCredentials()
+	if err != nil {
+		return "", err
+	}
 	if strings.TrimSpace(redirectURI) == "" {
 		redirectURI = fmt.Sprintf("http://localhost:%d/oauth-callback", CallbackPort)
 	}
 	params := url.Values{}
 	params.Set("access_type", "offline")
-	params.Set("client_id", ClientID)
+	params.Set("client_id", clientID)
 	params.Set("prompt", "consent")
 	params.Set("redirect_uri", redirectURI)
 	params.Set("response_type", "code")
 	params.Set("scope", strings.Join(Scopes, " "))
 	params.Set("state", state)
-	return AuthEndpoint + "?" + params.Encode()
+	return AuthEndpoint + "?" + params.Encode(), nil
 }
 
 // ExchangeCodeForTokens exchanges authorization code for access and refresh tokens
 func (o *AntigravityAuth) ExchangeCodeForTokens(ctx context.Context, code, redirectURI string) (*TokenResponse, error) {
+	clientID, clientSecret, errCredentials := OAuthClientCredentials()
+	if errCredentials != nil {
+		return nil, errCredentials
+	}
 	data := url.Values{}
 	data.Set("code", code)
-	data.Set("client_id", ClientID)
-	data.Set("client_secret", ClientSecret)
+	data.Set("client_id", clientID)
+	data.Set("client_secret", clientSecret)
 	data.Set("redirect_uri", redirectURI)
 	data.Set("grant_type", "authorization_code")
 

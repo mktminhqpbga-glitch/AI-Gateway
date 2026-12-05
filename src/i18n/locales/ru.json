@@ -1069,6 +1069,7 @@
     "antigravity_oauth_title": "Antigravity OAuth",
     "antigravity_oauth_button": "Начать вход Antigravity",
     "antigravity_oauth_hint": "Войдите с аккаунтом Google.",
+    "antigravity_oauth_not_configured": "Задайте CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID и CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET на сервере и перезапустите AI-Gateway.",
     "antigravity_open_link": "Открыть ссылку",
     "antigravity_copy_link": "Скопировать ссылку",
     "antigravity_oauth_status_waiting": "Ожидание аутентификации...",

@@ -17,7 +17,14 @@ func (m mockRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	return m(req)
 }
 
+func setAntigravityTestClient(t *testing.T) {
+	t.Helper()
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID", " test-client ")
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET", "test-secret")
+}
+
 func TestAntigravityConstantsAndURLBuilder(t *testing.T) {
+	setAntigravityTestClient(t)
 	if auth.AntigravityDefaultCallbackPort != 51121 {
 		t.Fatalf("expected callback port 51121, got %d", auth.AntigravityDefaultCallbackPort)
 	}
@@ -35,6 +42,9 @@ func TestAntigravityConstantsAndURLBuilder(t *testing.T) {
 		t.Fatalf("failed to parse auth URL: %v", err)
 	}
 	q := parsed.Query()
+	if q.Get("client_id") != "test-client" || q.Has("client_secret") {
+		t.Fatal("expected the configured client ID and no client secret in the authorization URL")
+	}
 	if q.Get("state") != "state-123" {
 		t.Fatalf("expected state=state-123, got %q", q.Get("state"))
 	}
@@ -73,6 +83,7 @@ func TestAntigravityUserAgent(t *testing.T) {
 }
 
 func TestExchangeAntigravityCode(t *testing.T) {
+	setAntigravityTestClient(t)
 	client := &http.Client{
 		Transport: mockRoundTripper(func(req *http.Request) (*http.Response, error) {
 			if req.Method != http.MethodPost || req.URL.String() != "https://oauth2.googleapis.com/token" {
@@ -85,6 +96,9 @@ func TestExchangeAntigravityCode(t *testing.T) {
 			}
 			if !strings.Contains(bodyStr, "grant_type=authorization_code") {
 				t.Fatalf("request body missing grant_type: %s", bodyStr)
+			}
+			if !strings.Contains(bodyStr, "client_id=test-client") || !strings.Contains(bodyStr, "client_secret=test-secret") {
+				t.Fatal("token exchange did not use the configured client credentials")
 			}
 			respJSON := `{"access_token":"mock-access-token","refresh_token":"mock-refresh-token","expires_in":3600,"token_type":"Bearer"}`
 			return &http.Response{
@@ -186,6 +200,7 @@ func TestBuildAntigravityAuth(t *testing.T) {
 }
 
 func TestCompleteAntigravityOAuth(t *testing.T) {
+	setAntigravityTestClient(t)
 	client := &http.Client{
 		Transport: mockRoundTripper(func(req *http.Request) (*http.Response, error) {
 			switch {
@@ -233,6 +248,7 @@ func TestCompleteAntigravityOAuth(t *testing.T) {
 }
 
 func TestExchangeAntigravityCodeDefaultRedirectAndErrors(t *testing.T) {
+	setAntigravityTestClient(t)
 	// Verify default redirect URI fallback during exchange
 	var capturedBody string
 	client := &http.Client{

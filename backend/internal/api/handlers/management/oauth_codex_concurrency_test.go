@@ -267,6 +267,8 @@ func (s *signalingCodexOAuthService) ExchangeCodeForTokens(ctx context.Context, 
 }
 
 func TestRequestCodexTokenLoginDoesNotRaceConfigV8Save(t *testing.T) {
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID", "test-client")
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET", "test-secret")
 	exchangeDone := make(chan struct{})
 	originalNewCodexOAuthService := newCodexOAuthService
 	newCodexOAuthService = func(cfg *config.Config) codexOAuthService {

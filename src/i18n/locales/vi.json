@@ -983,6 +983,7 @@
     "antigravity_oauth_title": "Antigravity OAuth",
     "antigravity_oauth_button": "Bắt đầu đăng nhập Antigravity",
     "antigravity_oauth_hint": "Đăng nhập bằng tài khoản Google.",
+    "antigravity_oauth_not_configured": "Đặt CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID và CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET trên máy chạy AI-Gateway, rồi khởi động lại.",
     "antigravity_open_link": "Mở liên kết",
     "antigravity_copy_link": "Sao chép liên kết",
     "antigravity_oauth_status_waiting": "Đang chờ xác thực...",

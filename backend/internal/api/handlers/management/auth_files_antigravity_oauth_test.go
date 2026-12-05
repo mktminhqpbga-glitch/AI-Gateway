@@ -23,8 +23,8 @@ type stubAntigravityProjectOAuthService struct {
 	projectErr error
 }
 
-func (s *stubAntigravityProjectOAuthService) BuildAuthURL(state, _ string) string {
-	return "https://accounts.google.com/o/oauth2/v2/auth?state=" + state
+func (s *stubAntigravityProjectOAuthService) BuildAuthURL(state, _ string) (string, error) {
+	return "https://accounts.google.com/o/oauth2/v2/auth?state=" + state, nil
 }
 
 func (s *stubAntigravityProjectOAuthService) ExchangeCodeForTokens(_ context.Context, code, _ string) (*antigravity.TokenResponse, error) {
@@ -42,6 +42,29 @@ func (s *stubAntigravityProjectOAuthService) FetchUserInfo(_ context.Context, _ 
 
 func (s *stubAntigravityProjectOAuthService) FetchProjectID(_ context.Context, _ string) (string, error) {
 	return s.projectID, s.projectErr
+}
+
+func TestStartAntigravityOAuthV8WithoutClientCredentials(t *testing.T) {
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID", " ")
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET", "")
+
+	h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: t.TempDir()}, nil)
+	router := gin.New()
+	router.GET("/v8/management/oauth/auth-url", h.StartOAuthV8)
+	req := httptest.NewRequest(http.MethodGet, "/v8/management/oauth/auth-url?provider=antigravity&is_webui=true", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503: %s", rec.Code, rec.Body.String())
+	}
+	var response map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response["error"] != "antigravity_oauth_not_configured" || response["url"] != nil || response["state"] != nil {
+		t.Fatalf("unexpected OAuth response: %s", rec.Body.String())
+	}
 }
 
 func TestRequestAntigravityTokenFailsSessionWhenFetchProjectIDErrorsWithoutProxy(t *testing.T) {

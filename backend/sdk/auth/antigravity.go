@@ -36,6 +36,9 @@ func (AntigravityAuthenticator) Login(ctx context.Context, cfg *config.Config, o
 	if cfg == nil {
 		return nil, fmt.Errorf("cliproxy auth: configuration is required")
 	}
+	if _, _, err := antigravity.OAuthClientCredentials(); err != nil {
+		return nil, err
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -66,7 +69,10 @@ func (AntigravityAuthenticator) Login(ctx context.Context, cfg *config.Config, o
 	}()
 
 	redirectURI := fmt.Sprintf("http://localhost:%d/oauth-callback", port)
-	authURL := authSvc.BuildAuthURL(state, redirectURI)
+	authURL, errAuthURL := authSvc.BuildAuthURL(state, redirectURI)
+	if errAuthURL != nil {
+		return nil, errAuthURL
+	}
 
 	if !opts.NoBrowser {
 		fmt.Println("Opening browser for antigravity authentication")
@@ -308,9 +314,11 @@ func AntigravityRequestUserAgent(userAgent string) string {
 
 // BuildAntigravityAuthURL generates the OAuth authorization URL for Antigravity.
 // If redirectURI is empty, the default loopback callback URI is used.
+// It returns an empty URL if the OAuth client credentials are missing.
 func BuildAntigravityAuthURL(state, redirectURI string) string {
 	authSvc := antigravity.NewAntigravityAuth(nil, nil)
-	return authSvc.BuildAuthURL(state, redirectURI)
+	authURL, _ := authSvc.BuildAuthURL(state, redirectURI)
+	return authURL
 }
 
 // ExchangeAntigravityCode exchanges an authorization code for access and refresh tokens.

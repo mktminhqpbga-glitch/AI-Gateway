@@ -39,7 +39,7 @@ type codexOAuthService interface {
 }
 
 type antigravityOAuthService interface {
-	BuildAuthURL(state, redirectURI string) string
+	BuildAuthURL(state, redirectURI string) (string, error)
 	ExchangeCodeForTokens(ctx context.Context, code, redirectURI string) (*antigravity.TokenResponse, error)
 	FetchUserInfo(ctx context.Context, accessToken string) (string, error)
 	FetchProjectID(ctx context.Context, accessToken string) (string, error)
@@ -745,7 +745,19 @@ func (h *Handler) RequestAntigravityToken(c *gin.Context) {
 	}
 
 	redirectURI := fmt.Sprintf("http://localhost:%d/oauth-callback", antigravity.CallbackPort)
-	authURL := authSvc.BuildAuthURL(state, redirectURI)
+	authURL, errAuthURL := authSvc.BuildAuthURL(state, redirectURI)
+	if errors.Is(errAuthURL, antigravity.ErrOAuthClientNotConfigured) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"error":   "antigravity_oauth_not_configured",
+			"message": antigravity.ErrOAuthClientNotConfigured.Error(),
+		})
+		return
+	}
+	if errAuthURL != nil {
+		log.WithError(errAuthURL).Error("Failed to generate Antigravity authorization URL")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate authorization url"})
+		return
+	}
 
 	RegisterOAuthSessionWithProxy(state, "antigravity", sessionProxyURL)
 	respPayload := gin.H{"status": "ok", "url": authURL, "state": state}

@@ -1048,6 +1048,7 @@
     "antigravity_oauth_title": "Antigravity OAuth",
     "antigravity_oauth_button": "開始 Antigravity 登入",
     "antigravity_oauth_hint": "使用 Google 帳號登入。",
+    "antigravity_oauth_not_configured": "請在伺服器上設定 CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID 和 CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET，然後重新啟動 AI-Gateway。",
     "antigravity_open_link": "開啟連結",
     "antigravity_copy_link": "複製連結",
     "antigravity_oauth_status_waiting": "等待驗證中…",

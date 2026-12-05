@@ -1,7 +1,11 @@
 // Package antigravity provides OAuth2 authentication functionality for the Antigravity provider.
 package antigravity
 
-import "os"
+import (
+	"errors"
+	"os"
+	"strings"
+)
 
 // OAuth client credentials and configuration
 const (
@@ -32,6 +36,20 @@ const (
 	APIVersion       = "v1internal"
 )
 
-var ClientID = os.Getenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID")
+const (
+	clientIDEnv     = "CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID"
+	clientSecretEnv = "CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET"
+)
 
-var ClientSecret = os.Getenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET")
+// ErrOAuthClientNotConfigured indicates that the server needs OAuth client credentials.
+var ErrOAuthClientNotConfigured = errors.New("configure " + clientIDEnv + " and " + clientSecretEnv + " on the AI-Gateway server")
+
+// OAuthClientCredentials returns the Antigravity OAuth credentials configured for this process.
+func OAuthClientCredentials() (clientID, clientSecret string, err error) {
+	clientID = strings.TrimSpace(os.Getenv(clientIDEnv))
+	clientSecret = strings.TrimSpace(os.Getenv(clientSecretEnv))
+	if clientID == "" || clientSecret == "" {
+		return "", "", ErrOAuthClientNotConfigured
+	}
+	return clientID, clientSecret, nil
+}

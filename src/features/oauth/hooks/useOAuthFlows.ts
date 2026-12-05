@@ -328,7 +328,12 @@ export function useOAuthFlows({ providerCards, isFocused }: UseOAuthFlowsOptions
       if (!attempt.isCurrent()) return;
       const proxyRejected = proxyPlan.kind === 'proxy' && isInvalidProxyUrlError(err);
       if (proxyRejected) setLoginProxyRejected(proxyPlan.url);
-      const message = proxyRejected ? t('auth_login.login_proxy_invalid') : getErrorMessage(err);
+      let message = getErrorMessage(err);
+      if (proxyRejected) {
+        message = t('auth_login.login_proxy_invalid');
+      } else if (isRecord(err) && err.apiCode === 'antigravity_oauth_not_configured') {
+        message = t('auth_login.antigravity_oauth_not_configured');
+      }
       updateProviderState(provider, { status: 'error', error: message, polling: false });
       notify(
         provider,

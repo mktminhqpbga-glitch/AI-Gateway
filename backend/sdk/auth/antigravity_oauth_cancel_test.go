@@ -108,6 +108,8 @@ func (c *doneSignalingContext) Done() <-chan struct{} {
 }
 
 func TestAntigravityLoginRespectsContextCancel(t *testing.T) {
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID", "test-client")
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET", "test-secret")
 	origTransport := http.DefaultTransport
 	t.Cleanup(func() {
 		http.DefaultTransport = origTransport

@@ -21,7 +21,13 @@ func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func TestBuildAuthURLIncludesAICodeScope(t *testing.T) {
-	parsedURL, err := url.Parse(NewAntigravityAuth(nil, nil).BuildAuthURL("state", "http://localhost/callback"))
+	t.Setenv(clientIDEnv, "test-client")
+	t.Setenv(clientSecretEnv, "test-secret")
+	authURL, err := NewAntigravityAuth(nil, nil).BuildAuthURL("state", "http://localhost/callback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsedURL, err := url.Parse(authURL)
 	if err != nil {
 		t.Fatalf("parse auth URL: %v", err)
 	}
@@ -32,6 +38,16 @@ func TestBuildAuthURLIncludesAICodeScope(t *testing.T) {
 		}
 	}
 	t.Fatalf("authorization URL scope does not include %q", "https://www.googleapis.com/auth/aicode")
+}
+
+func TestBuildAuthURLRejectsMissingClientSecret(t *testing.T) {
+	t.Setenv(clientIDEnv, "test-client")
+	t.Setenv(clientSecretEnv, "  ")
+
+	authURL, err := NewAntigravityAuth(nil, nil).BuildAuthURL("state", "")
+	if authURL != "" || !errors.Is(err, ErrOAuthClientNotConfigured) {
+		t.Fatalf("expected a configuration error and empty URL, got %q, %v", authURL, err)
+	}
 }
 
 func TestFetchProjectIDFromLoadCodeAssist(t *testing.T) {

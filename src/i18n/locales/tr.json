@@ -1055,6 +1055,7 @@
     "antigravity_oauth_title": "Antigravity OAuth",
     "antigravity_oauth_button": "Antigravity Girişini Başlat",
     "antigravity_oauth_hint": "Google Hesabıyla Giriş Yap.",
+    "antigravity_oauth_not_configured": "Sunucuda CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID ve CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET değerlerini ayarlayıp AI-Gateway’i yeniden başlatın.",
     "antigravity_open_link": "Bağlantıyı Aç",
     "antigravity_copy_link": "Bağlantıyı Kopyala",
     "antigravity_oauth_status_waiting": "Kimlik Doğrulama Bekleniyor...",

@@ -1055,6 +1055,7 @@
     "antigravity_oauth_title": "Antigravity OAuth",
     "antigravity_oauth_button": "Antigravity 로그인 시작",
     "antigravity_oauth_hint": "Google 계정으로 로그인하세요.",
+    "antigravity_oauth_not_configured": "서버에 CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID와 CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET을 설정한 뒤 AI-Gateway를 다시 시작하세요.",
     "antigravity_open_link": "링크 열기",
     "antigravity_copy_link": "링크 복사",
     "antigravity_oauth_status_waiting": "인증 대기 중...",
