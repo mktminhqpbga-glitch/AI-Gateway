@@ -406,6 +406,9 @@
     "routing_strategy_fill_first": "fill-first (prioritize)"
   },
   "auth_files": {
+    "muse_browser_title": "Muse Video · Chromium session",
+    "muse_browser_description": "Muse Video uses a separate browser session, not a JSON credential file. It is not included in the credential count.",
+    "muse_browser_manage": "Manage Muse Video login",
     "sync_catalog_button": "Sync model catalog",
     "sync_catalog_success": "Model catalog synced. Updated providers: {{providers}}",
     "sync_catalog_unchanged": "Model catalog synced. No changes.",

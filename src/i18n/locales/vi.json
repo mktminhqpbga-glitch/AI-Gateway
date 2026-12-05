@@ -406,6 +406,9 @@
     "routing_strategy_fill_first": "fill-first (ưu tiên lấp đầy)"
   },
   "auth_files": {
+    "muse_browser_title": "Muse Video · Phiên Chromium",
+    "muse_browser_description": "Muse Video dùng phiên trình duyệt riêng, không phải tệp xác thực JSON và không được tính vào số credential.",
+    "muse_browser_manage": "Quản lý đăng nhập Muse Video",
     "sync_catalog_button": "Đồng bộ danh mục mô hình",
     "sync_catalog_success": "Đã đồng bộ danh mục mô hình. Nhà cung cấp được cập nhật: {{providers}}",
     "sync_catalog_unchanged": "Đã đồng bộ danh mục mô hình. Không có thay đổi.",

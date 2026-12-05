@@ -406,6 +406,9 @@
     "routing_strategy_fill_first": "Fill-First (Önceliklendir)"
   },
   "auth_files": {
+    "muse_browser_title": "Muse Video · Chromium oturumu",
+    "muse_browser_description": "Muse Video, JSON kimlik bilgisi dosyası yerine ayrı bir tarayıcı oturumu kullanır; kimlik bilgisi sayısına dahil edilmez.",
+    "muse_browser_manage": "Muse Video girişini yönet",
     "sync_catalog_button": "Model kataloğunu eşitle",
     "sync_catalog_success": "Model kataloğu eşitlendi. Güncellenen sağlayıcılar: {{providers}}",
     "sync_catalog_unchanged": "Model kataloğu eşitlendi. Değişiklik yok.",

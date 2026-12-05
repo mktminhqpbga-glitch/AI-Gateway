@@ -406,6 +406,9 @@
     "routing_strategy_fill_first": "fill-first（優先填滿）"
   },
   "auth_files": {
+    "muse_browser_title": "Muse Video · Chromium 工作階段",
+    "muse_browser_description": "Muse Video 使用獨立瀏覽器工作階段，並非 JSON 憑證檔案；不計入憑證數量。",
+    "muse_browser_manage": "管理 Muse Video 登入",
     "sync_catalog_button": "更新模型目錄",
     "sync_catalog_success": "模型目錄已更新，有變更的供應商：{{providers}}",
     "sync_catalog_unchanged": "模型目錄已是最新。",

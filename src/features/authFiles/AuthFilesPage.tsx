@@ -34,6 +34,7 @@ import { ModelRulesEntry } from '@/features/authFiles/components/ModelRulesEntry
 import { ProviderTabs } from '@/features/authFiles/components/ProviderTabs';
 import { VaultHeader } from '@/features/authFiles/components/VaultHeader';
 import { VaultPulse } from '@/features/authFiles/components/VaultPulse';
+import { MuseBrowserSession } from '@/features/authFiles/components/MuseBrowserSession';
 import { invalidateAuthFileDerivedCaches } from '@/features/authFiles/cacheInvalidation';
 import {
   buildWildcardSearch,
@@ -633,6 +634,8 @@ export function AuthFilesPage() {
       />
 
       <VaultPulse files={files} statusBarCache={statusBarCache} />
+
+      <MuseBrowserSession connected={connectionStatus === 'connected'} />
 
       <section className={styles.workbench} aria-label={t('auth_files.title_section')}>
         <ProviderTabs

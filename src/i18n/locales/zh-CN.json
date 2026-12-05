@@ -406,6 +406,9 @@
     "routing_strategy_fill_first": "fill-first（优先填满）"
   },
   "auth_files": {
+    "muse_browser_title": "Muse Video · Chromium 会话",
+    "muse_browser_description": "Muse Video 使用独立浏览器会话，而非 JSON 凭证文件；不计入凭证数量。",
+    "muse_browser_manage": "管理 Muse Video 登录",
     "sync_catalog_button": "更新模型目录",
     "sync_catalog_success": "模型目录已更新，有变化的提供商：{{providers}}",
     "sync_catalog_unchanged": "模型目录已是最新。",

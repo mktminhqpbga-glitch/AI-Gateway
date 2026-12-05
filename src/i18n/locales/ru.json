@@ -406,6 +406,9 @@
     "routing_strategy_fill_first": "fill-first (приоритет)"
   },
   "auth_files": {
+    "muse_browser_title": "Muse Video · Сеанс Chromium",
+    "muse_browser_description": "Muse Video использует отдельный сеанс браузера, а не файл учётных данных JSON. Он не входит в число учётных данных.",
+    "muse_browser_manage": "Управление входом Muse Video",
     "sync_catalog_button": "Синхронизировать каталог моделей",
     "sync_catalog_success": "Каталог моделей синхронизирован. Обновлены провайдеры: {{providers}}",
     "sync_catalog_unchanged": "Каталог моделей синхронизирован. Изменений нет.",

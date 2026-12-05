@@ -1,0 +1,36 @@
+.session {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 18px;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg-primary) 86%, transparent);
+}
+
+.info {
+  display: flex;
+  flex: 1 1 300px;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.title {
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.description, .status {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.ready {
+  margin: 0;
+  font-size: 12px;
+  color: var(--success-color);
+}
