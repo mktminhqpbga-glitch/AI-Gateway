@@ -159,7 +159,7 @@ func TestUnlimitedTenantCreditAppliesOnlyToSelectedAccountAndActiveKeys(t *testi
 		}
 	}
 	got, err := store.Authenticate(secret)
-	if err != nil || got.User.MonthlyLimit != 0 || got.Key.MonthlyLimit != 0 ||
+	if err != nil || !got.User.AllModels || got.User.MonthlyLimit != 0 || got.Key.MonthlyLimit != 0 ||
 		got.Key.RequestsPerMinute != identity.Key.RequestsPerMinute {
 		t.Fatal("the original key did not gain unlimited monthly credit")
 	}
@@ -197,5 +197,80 @@ func TestUnlimitedTenantCreditAppliesOnlyToSelectedAccountAndActiveKeys(t *testi
 		if customer.ID == other.ID && customer.MonthlyLimit != 50 {
 			t.Fatalf("unrelated customer was changed: %+v", customer)
 		}
+	}
+}
+
+func TestModelAccessFollowsEnabledRoutesAndPreservesExplicitScopes(t *testing.T) {
+	s := openTest(t)
+	created, err := s.CreateAccount(AccountCreateRequest{Name: "All models", AllModels: true, RequestsPerMinute: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateUser("Existing zero-credit-limit customer", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey, _, err := s.IssueScopedKey(other.ID, "", 0, 60, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []string{"first-model", "later-model", "disabled-model"} {
+		err := s.UpsertModel(Model{ID: route, Kind: "text", Label: route, Provider: "codex", UpstreamModel: route,
+			PoolID: route, MaxConcurrent: 1, PriceCredits: 1, PricingUnit: "request", MaxUnits: 1, Enabled: route != "disabled-model"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if route == "first-model" {
+			if err := s.SetKeyDefault(created.Key.ID, "text", route); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	assertModels := func(k APIKey, want int) {
+		t.Helper()
+		models, err := s.AllowedForKey(k)
+		if err != nil || len(models) != want {
+			t.Fatalf("model access: got %+v, want %d models, error %v", models, want, err)
+		}
+	}
+	assertModels(created.Key, 2)
+	assertModels(otherKey, 0)
+	restricted, _, err := s.IssueScopedKeyWithAccess(created.User.ID, "Selected", 0, 60, "", &KeyAccess{
+		ModelAccess: "selected", RouteIDs: []string{"first-model"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertModels(restricted, 1)
+	identity, err := s.Authenticate(created.APIKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := s.Submit(identity, "later-model", "text", "generate", "model-scope-test", []byte(`{"prompt":"test"}`))
+	if err != nil {
+		t.Fatalf("new enabled model could not be used: %v", err)
+	}
+	if err := s.SetKeyAccess(created.Key.ID, KeyAccess{ModelAccess: "selected", RouteIDs: []string{"first-model"},
+		Defaults: map[string]string{"text": "disabled-model"}}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("invalid default did not roll back update: %v", err)
+	}
+	assertModels(created.Key, 2)
+	if err := s.SetUserModelAccess(created.User.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	assertModels(created.Key, 0)
+	assertModels(restricted, 1)
+	cancelled, err := s.GetJobForKey(created.User.ID, created.Key.ID, job.ID)
+	if err != nil || cancelled.Status != "cancelled" || cancelled.Reserved != 0 {
+		t.Fatalf("revoked queued job kept its reservation: %+v, %v", cancelled, err)
+	}
+	if err := s.SetKeyAccess(created.Key.ID, KeyAccess{ModelAccess: "all", RouteIDs: []string{},
+		Defaults: map[string]string{"text": "later-model"}}); err != nil {
+		t.Fatal(err)
+	}
+	assertModels(created.Key, 2)
+	m, err := s.DefaultModelForKey(created.Key, "text")
+	if err != nil || m.ID != "later-model" {
+		t.Fatalf("unexpected default: %+v, %v", m, err)
 	}
 }

@@ -6,3 +6,9 @@
 .warning,.error,.notice{border:1px solid var(--border-color);border-radius:10px;padding:12px 14px;font-size:13px;margin-top:13px}.error{color:var(--error-color)}.notice{color:var(--success-color)}.secret{padding:15px;background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:12px;margin-top:16px}.secret code{display:block;font-size:12px;overflow-wrap:anywhere;margin:12px 0}.secret button{margin-right:8px}
 @media(max-width:1080px){.groups{grid-template-columns:1fr}.groups p{min-height:auto}}
 @media(max-width:700px){.fields{grid-template-columns:1fr}.panel{padding:16px}}
+.accessPolicy {
+  margin-top: 16px;
+}
+.accessPolicy > button {
+  margin-top: 10px;
+}

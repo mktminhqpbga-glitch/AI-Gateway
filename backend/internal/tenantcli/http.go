@@ -333,8 +333,9 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{
 			"text_generate": true, "image_generate": true,
 			"image_edit": a.MediaEnabled != nil, "video_generate": a.MediaEnabled != nil,
-			"reference_upload": a.MediaEnabled != nil, "audio_input": false, "document_input": false,
-			"note": "Video HTTP hỗ trợ model xAI; chỉnh ảnh dùng model được CLI xác minh. Media lưu riêng và có quyền theo API Key.",
+			"reference_upload": a.MediaEnabled != nil, "audio_input": false, "document_input": true,
+			"chat_multipart": true,
+			"note":           "Video HTTP hỗ trợ model xAI; chỉnh ảnh dùng model được CLI xác minh. Media lưu riêng và có quyền theo API Key.",
 		}})
 	})
 	g.DELETE("/users/:user", func(c *gin.Context) {
@@ -359,6 +360,23 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 	})
 	g.POST("/users/:user/quota/unlimited", func(c *gin.Context) {
 		if err := a.Store.SetUserQuota(c.Param("user"), 0, true); err != nil {
+			sendError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+	g.PUT("/users/:user/model-access", func(c *gin.Context) {
+		var body struct {
+			AllModels *bool `json:"all_models"`
+		}
+		if !bodyJSON(c, &body) {
+			return
+		}
+		if body.AllModels == nil {
+			sendError(c, ErrInvalid)
+			return
+		}
+		if err := a.Store.SetUserModelAccess(c.Param("user"), *body.AllModels); err != nil {
 			sendError(c, err)
 			return
 		}
@@ -432,10 +450,11 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 	})
 	g.POST("/users/:user/keys/scoped", func(c *gin.Context) {
 		var body struct {
-			Name              string `json:"name"`
-			MonthlyLimit      int64  `json:"monthly_limit"`
-			RequestsPerMinute int64  `json:"requests_per_minute"`
-			ExpiresAt         string `json:"expires_at"`
+			Name              string     `json:"name"`
+			MonthlyLimit      int64      `json:"monthly_limit"`
+			RequestsPerMinute int64      `json:"requests_per_minute"`
+			ExpiresAt         string     `json:"expires_at"`
+			Access            *KeyAccess `json:"access"`
 		}
 		if !bodyJSON(c, &body) {
 			return
@@ -443,15 +462,26 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 		if body.RequestsPerMinute == 0 {
 			body.RequestsPerMinute = 60
 		}
-		key, secret, e := a.Store.IssueScopedKey(c.Param("user"), body.Name, body.MonthlyLimit, body.RequestsPerMinute, body.ExpiresAt)
+		key, secret, e := a.Store.IssueScopedKeyWithAccess(c.Param("user"), body.Name, body.MonthlyLimit, body.RequestsPerMinute, body.ExpiresAt, body.Access)
 		if e != nil {
 			sendError(c, e)
 			return
 		}
 		c.Header("Cache-Control", "no-store")
 		c.JSON(http.StatusCreated, gin.H{"id": key.ID, "user_id": key.UserID, "name": key.Name,
-			"prefix": key.Prefix, "scoped": true, "expires_at": key.ExpiresAt,
+			"prefix": key.Prefix, "scoped": true, "expires_at": key.ExpiresAt, "model_access": key.ModelAccess,
 			"api_key": secret, "requests_per_minute": key.RequestsPerMinute})
+	})
+	g.PUT("/keys/:key/access", func(c *gin.Context) {
+		var access KeyAccess
+		if !bodyJSON(c, &access) {
+			return
+		}
+		if err := a.Store.SetKeyAccess(c.Param("key"), access); err != nil {
+			sendError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
 	g.GET("/keys/:key/grants", func(c *gin.Context) {
 		items, e := a.Store.KeyGrants(c.Param("key"))
@@ -515,7 +545,7 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 			// The hash is persisted for authentication, never sent in admin JSON.
 			public = append(public, gin.H{"id": k.ID, "user_id": k.UserID, "prefix": k.Prefix,
 				"status": k.Status, "monthly_limit": k.MonthlyLimit, "requests_per_minute": k.RequestsPerMinute,
-				"scoped": k.Scoped, "name": k.Name, "expires_at": k.ExpiresAt})
+				"scoped": k.Scoped, "name": k.Name, "expires_at": k.ExpiresAt, "model_access": k.ModelAccess})
 		}
 		c.JSON(200, gin.H{"data": public})
 	})
@@ -815,7 +845,8 @@ func (a *API) ClientRoutes(g *gin.RouterGroup) {
 			editReady := a.MediaEnabled != nil && a.MediaEnabled(m, "edit")
 			data = append(data, gin.H{"model": m.ID, "type": m.Kind,
 				"generate": m.Kind == "text" || m.Kind == "image" || mediaReady,
-				"edit":     editReady, "references": editReady || mediaReady && a.videoReferencesEnabled(m)})
+				"edit":     editReady, "references": editReady || mediaReady && a.videoReferencesEnabled(m),
+				"chat_multipart": m.Kind == "text", "chat_video_input": m.Kind == "text" && supportsChatVideo(m)})
 		}
 		c.JSON(http.StatusOK, gin.H{"data": data})
 	})
@@ -949,7 +980,7 @@ func (a *API) submit(c *gin.Context, modelID, kind, action string) {
 	var body map[string]json.RawMessage
 	var bodyOK bool
 	if kind == "text" {
-		bodyOK = readChatJSON(c, &body)
+		bodyOK = readChatRequest(c, &body)
 	} else {
 		bodyOK = bodyJSON(c, &body)
 	}

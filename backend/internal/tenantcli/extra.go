@@ -32,6 +32,9 @@ func (s *Store) SetUserQuota(userID string, monthly int64, includeActiveKeys boo
 			return ErrConflict
 		}
 		user.MonthlyLimit = monthly
+		if includeActiveKeys && monthly == 0 {
+			user.AllModels = true
+		}
 		if err := save(tx, "users", []byte(userID), user); err != nil {
 			return err
 		}
@@ -54,6 +57,30 @@ func (s *Store) SetUserQuota(userID string, monthly int64, includeActiveKeys boo
 		return nil
 	})
 }
+
+func (s *Store) SetUserModelAccess(userID string, allModels bool) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		user, err := load[User](tx, "users", []byte(userID))
+		if err != nil {
+			return err
+		}
+		if user.Status != "active" {
+			return ErrForbidden
+		}
+		user.AllModels = allModels
+		if err := save(tx, "users", []byte(userID), user); err != nil || allModels {
+			return err
+		}
+		return releaseQueuedWhere(tx, "Account model permission revoked", func(j Job) bool {
+			if j.UserID != userID {
+				return false
+			}
+			k, err := load[APIKey](tx, "keys", []byte(j.KeyID))
+			return err == nil && !keyCanUse(tx, k, user, j.ModelID)
+		})
+	})
+}
+
 func (s *Store) SetKeyQuota(keyID string, monthly int64) error {
 	if monthly < 0 {
 		return ErrInvalid
@@ -134,13 +161,19 @@ func event(tx *bolt.Tx, job Job, typ string, credits int64) error {
 	return save(tx, "billing", []byte(v.ID), v)
 }
 func releaseQueued(tx *bolt.Tx, userID, keyID, modelID, reason string) error {
+	return releaseQueuedWhere(tx, reason, func(j Job) bool {
+		return (userID == "" || j.UserID == userID) && (keyID == "" || j.KeyID == keyID) &&
+			(modelID == "" || j.ModelID == modelID)
+	})
+}
+
+func releaseQueuedWhere(tx *bolt.Tx, reason string, match func(Job) bool) error {
 	return tx.Bucket([]byte("jobs")).ForEach(func(k, v []byte) error {
 		var j Job
 		if e := json.Unmarshal(v, &j); e != nil {
 			return e
 		}
-		if j.Status != "queued" || (userID != "" && j.UserID != userID) ||
-			(keyID != "" && j.KeyID != keyID) || (modelID != "" && j.ModelID != modelID) {
+		if j.Status != "queued" || !match(j) {
 			return nil
 		}
 		j.Status = "cancelled"

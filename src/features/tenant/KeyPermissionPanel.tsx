@@ -6,6 +6,7 @@ import { tenantRequest } from './tenantApi';
 import styles from './KeyPermissionPanel.module.scss';
 
 type Kind = 'text' | 'image' | 'video';
+type ModelAccess = '' | 'all' | 'selected';
 export type TenantModel = {
   id: string;
   label: string;
@@ -21,8 +22,9 @@ export type TenantKey = {
   name?: string;
   prefix: string;
   expires_at?: string;
+  model_access?: ModelAccess;
 };
-export type TenantUser = { id: string; name: string; status: string };
+export type TenantUser = { id: string; name: string; status: string; all_models?: boolean };
 type KeyGrant = { key_id: string; route_id: string; enabled: boolean };
 type KeyDefault = { key_id: string; kind: Kind; route_id: string };
 type Capabilities = {
@@ -47,11 +49,13 @@ export function KeyPermissionPanel({
   models,
   keys,
   onChanged,
+  openModels,
 }: {
   users: TenantUser[];
   models: TenantModel[];
   keys: TenantKey[];
   onChanged: () => Promise<void>;
+  openModels: () => void;
 }) {
   const { t } = useTranslation();
   const showNotification = useNotificationStore((state) => state.showNotification);
@@ -67,11 +71,13 @@ export function KeyPermissionPanel({
   const [monthlyLimit, setMonthlyLimit] = useState(0);
   const [rpm, setRpm] = useState(60);
   const [granted, setGranted] = useState<string[]>([]);
+  const [modelAccess, setModelAccess] = useState<ModelAccess>('');
   const [defaults, setDefaults] = useState<Record<Kind, string>>(emptyDefaults);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
   const [scopeReady, setScopeReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadingKey, setLoadingKey] = useState(false);
+  const [loadedKeyId, setLoadedKeyId] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [secret, setSecret] = useState('');
@@ -91,11 +97,14 @@ export function KeyPermissionPanel({
     [keys, userId],
   );
   const scopedKey = availableKeys.find((key) => key.id === keyId);
+  const allModels = modelAccess === 'all' ||
+    (modelAccess === '' && Boolean(users.find((user) => user.id === userId)?.all_models));
 
   useEffect(() => {
-    if (mode !== 'edit' || !keyId) return;
+    if (mode !== 'edit' || !keyId || !scopedKey?.scoped) return;
     let active = true;
     setLoadingKey(true);
+    setModelAccess(scopedKey.model_access ?? '');
     setError('');
     void Promise.all([
       tenantRequest<{ data: KeyGrant[] }>(`/keys/${keyId}/grants`),
@@ -104,10 +113,11 @@ export function KeyPermissionPanel({
       if (!active) return;
       setGranted(g.data.filter((grant) => grant.enabled).map((grant) => grant.route_id));
       setDefaults({ ...emptyDefaults, ...Object.fromEntries(d.data.map((item) => [item.kind, item.route_id])) });
+      setLoadedKeyId(keyId);
     }).catch((e: unknown) => { if (active) setError(String(e)); })
       .finally(() => { if (active) setLoadingKey(false); });
     return () => { active = false; };
-  }, [mode, keyId]);
+  }, [mode, keyId, scopedKey?.scoped, scopedKey?.model_access]);
 
   const selectModel = (id: string, checked: boolean) => {
     setGranted((list) => checked ? [...new Set([...list, id])] : list.filter((value) => value !== id));
@@ -122,6 +132,9 @@ export function KeyPermissionPanel({
 
   const resetScope = useCallback(() => {
     setGranted([]);
+    setModelAccess('');
+    setLoadingKey(false);
+    setLoadedKeyId('');
     setDefaults(emptyDefaults);
     setSecret('');
     setNotice('');
@@ -130,67 +143,38 @@ export function KeyPermissionPanel({
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy || !scopeReady) return;
+    if (busy || !scopeReady || (mode === 'edit' && (!keyId || loadedKeyId !== keyId))) return;
     setBusy(true);
     setError('');
     setNotice('');
-    let created: CreatedKey | null = null;
     try {
       if (!userId || (mode === 'edit' && !keyId)) throw new Error('Hãy chọn khách hàng và API Key.');
+      const routeIds = models.filter((model) => granted.includes(model.id)).map((model) => model.id);
+      const activeDefaults = { ...emptyDefaults };
       for (const group of groups) {
-        const options = models.filter((m) => m.kind === group.kind && granted.includes(m.id));
-        if (options.length && !defaults[group.kind]) throw new Error(`Hãy chọn model mặc định cho nhóm ${group.label}.`);
-        if (options.length && !isCapable(capabilities, group.kind)) throw new Error(`Nhóm ${group.label} chưa có adapter được xác minh.`);
+        const options = models.filter((m) => m.enabled && m.kind === group.kind && (allModels || routeIds.includes(m.id)));
+        if (options.some((model) => model.id === defaults[group.kind])) activeDefaults[group.kind] = defaults[group.kind];
+        if (!allModels && options.length && !activeDefaults[group.kind]) throw new Error(`Hãy chọn model mặc định cho nhóm ${group.label}.`);
+        if (!allModels && options.length && !isCapable(capabilities, group.kind)) throw new Error(`Nhóm ${group.label} chưa có adapter được xác minh.`);
       }
+      const access = { model_access: modelAccess, route_ids: routeIds, defaults: activeDefaults };
       if (mode === 'new') {
         const expiration = expiresAt ? new Date(expiresAt).toISOString() : '';
-        created = await tenantRequest<CreatedKey>(`/users/${userId}/keys/scoped`, 'POST', {
+        const created = await tenantRequest<CreatedKey>(`/users/${userId}/keys/scoped`, 'POST', {
           name: keyName.trim(),
           expires_at: expiration,
           monthly_limit: monthlyLimit,
           requests_per_minute: rpm,
+          access,
         });
-      }
-      const targetId = created?.id || keyId;
-      // Explicitly remove grants for deselected models. A newly issued key starts deny-all.
-      const existing = mode === 'edit'
-        ? await tenantRequest<{ data: KeyGrant[] }>(`/keys/${targetId}/grants`)
-        : { data: [] as KeyGrant[] };
-      const existingIds = new Set(existing.data.filter((grant) => grant.enabled).map((grant) => grant.route_id));
-      for (const model of models) {
-        const intended = granted.includes(model.id);
-        if (intended !== existingIds.has(model.id)) {
-          await tenantRequest(`/keys/${targetId}/grants`, 'POST', { route_id: model.id, enabled: intended });
-        }
-      }
-      for (const group of groups) {
-        if (defaults[group.kind]) {
-          await tenantRequest(`/keys/${targetId}/defaults`, 'POST', {
-            kind: group.kind,
-            route_id: defaults[group.kind],
-          });
-        } else {
-          await tenantRequest(`/keys/${targetId}/defaults/${group.kind}`, 'DELETE');
-        }
-      }
-      await onChanged();
-      if (created) {
         setSecret(created.api_key);
         setNotice('API Key đã tạo và cấp quyền thành công. Có thể xem lại khóa tại trang Tài khoản API.');
       } else {
+        await tenantRequest(`/keys/${keyId}/access`, 'PUT', access);
         setNotice('Đã cập nhật quyền và model mặc định. API Key không cần thay đổi.');
       }
+      await onChanged();
     } catch (e) {
-      if (created) {
-        // Safely revoke a partially provisioned credential instead of leaving a wide-open key.
-        try {
-          await tenantRequest(`/keys/${created.id}/revoke`, 'POST', {});
-        } catch {
-          setError('Có lỗi cấp quyền và không thể xác nhận đã thu hồi khóa vừa tạo. Kiểm tra khóa trong danh sách quản trị ngay.');
-          setBusy(false);
-          return;
-        }
-      }
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
@@ -230,6 +214,19 @@ export function KeyPermissionPanel({
         {mode === 'edit' && scopedKey && !scopedKey.scoped ? (
           <div className={styles.warning}>Khóa cũ đang kế thừa quyền cấp theo khách hàng. Không chỉnh quyền theo khóa trên màn hình này để tránh thay đổi quyền của khóa khác. Hãy tạo khóa phân quyền riêng và thu hồi khóa cũ khi phù hợp.</div>
         ) : <>
+          <div className={styles.accessPolicy}>
+            <div className={styles.fields}>
+              <label>{t('tenant_ui.model_access')}
+                <select disabled={busy || loadingKey} value={modelAccess} onChange={(event) => setModelAccess(event.target.value as ModelAccess)}>
+                  <option value="">{t('tenant_ui.inherit_model_access')}</option>
+                  <option value="all">{t('tenant_ui.all_enabled_models')}</option>
+                  <option value="selected">{t('tenant_ui.selected_models')}</option>
+                </select>
+              </label>
+            </div>
+            {allModels && <p>{t('tenant_ui.all_enabled_models_hint')}</p>}
+            <button type="button" className="btn btn-secondary" onClick={openModels}>{t('tenant_ui.add_catalog_model')}</button>
+          </div>
           <h3>Quyền theo ba nhóm chức năng</h3>
           <div className={styles.groups}>
             {groups.map((group) => {
@@ -240,20 +237,20 @@ export function KeyPermissionPanel({
                 <p>{group.help}</p>
                 {options.length === 0 ? <small>Chưa có model đã bật thuộc nhóm này.</small> : options.map((model) =>
                   <label key={model.id} className={styles.check}>
-                    <input type="checkbox" checked={granted.includes(model.id)} onChange={(event) => selectModel(model.id, event.target.checked)} />
+                    <input type="checkbox" checked={allModels || granted.includes(model.id)} disabled={allModels} onChange={(event) => selectModel(model.id, event.target.checked)} />
                     <span>{model.label}<small>{model.id} · {model.provider}</small></span>
                   </label>,
                 )}
                 <label>Model mặc định
                   <select value={defaults[group.kind]} onChange={(event) => setDefaults((prior) => ({ ...prior, [group.kind]: event.target.value }))}>
                     <option value="">Chưa chọn</option>
-                    {options.filter((model) => granted.includes(model.id)).map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
+                    {options.filter((model) => allModels || granted.includes(model.id)).map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
                   </select>
                 </label>
               </fieldset>;
             })}
           </div>
-          <button type="submit" className="btn btn-primary" disabled={busy || loadingKey || !scopeReady || !userId || (mode === 'edit' && !keyId)}>
+          <button type="submit" className="btn btn-primary" disabled={busy || loadingKey || !scopeReady || !userId || (mode === 'edit' && (!keyId || loadedKeyId !== keyId))}>
             {busy ? 'Đang lưu…' : mode === 'new' ? 'Tạo khóa và cấp quyền' : 'Lưu quyền API Key'}
           </button>
         </>}

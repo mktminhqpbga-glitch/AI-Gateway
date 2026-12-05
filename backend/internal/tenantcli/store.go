@@ -36,6 +36,7 @@ type User struct {
 	Notes        string `json:"notes,omitempty"`
 	Status       string `json:"status"`
 	MonthlyLimit int64  `json:"monthly_limit"`
+	AllModels    bool   `json:"all_models,omitempty"`
 	CreatedAt    string `json:"created_at"`
 	UpdatedAt    string `json:"updated_at,omitempty"`
 }
@@ -48,6 +49,7 @@ type APIKey struct {
 	MonthlyLimit      int64  `json:"monthly_limit"`
 	RequestsPerMinute int64  `json:"requests_per_minute"`
 	Scoped            bool   `json:"scoped,omitempty"`
+	ModelAccess       string `json:"model_access,omitempty"`
 	Name              string `json:"name,omitempty"`
 	ExpiresAt         string `json:"expires_at,omitempty"`
 }
@@ -264,7 +266,11 @@ func (s *Store) SetUserStatus(userID, status string) error {
 	})
 }
 func (s *Store) IssueKey(userID string, limit int64, rate int64) (APIKey, string, error) {
-	if limit < 0 || rate < 1 || rate > 10000 {
+	return s.issueKey(APIKey{UserID: userID, MonthlyLimit: limit, RequestsPerMinute: rate}, nil)
+}
+
+func (s *Store) issueKey(k APIKey, access *KeyAccess) (APIKey, string, error) {
+	if k.MonthlyLimit < 0 || k.RequestsPerMinute < 1 || k.RequestsPerMinute > 10000 {
 		return APIKey{}, "", ErrInvalid
 	}
 	var raw [32]byte
@@ -272,14 +278,19 @@ func (s *Store) IssueKey(userID string, limit int64, rate int64) (APIKey, string
 		return APIKey{}, "", e
 	}
 	secret := "agw_" + hex.EncodeToString(raw[:])
-	k := APIKey{ID: id(), UserID: userID, Hash: hashed(secret), Prefix: secret[:8], Status: "active", MonthlyLimit: limit, RequestsPerMinute: rate}
+	k.ID, k.Hash, k.Prefix, k.Status = id(), hashed(secret), secret[:8], "active"
 	e := s.db.Update(func(tx *bolt.Tx) error {
-		user, e := load[User](tx, "users", []byte(userID))
+		user, e := load[User](tx, "users", []byte(k.UserID))
 		if e != nil {
 			return e
 		}
 		if user.Status != "active" {
 			return ErrForbidden
+		}
+		if access != nil {
+			if err := saveKeyAccess(tx, &k, user, *access); err != nil {
+				return err
+			}
 		}
 		return s.saveIssuedKey(tx, k, secret)
 	})
@@ -427,7 +438,8 @@ func (s *Store) Grants() ([]Grant, error) {
 }
 func (s *Store) Grant(userID, modelID string, enabled bool) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
-		if _, e := load[User](tx, "users", []byte(userID)); e != nil {
+		user, e := load[User](tx, "users", []byte(userID))
+		if e != nil {
 			return e
 		}
 		if _, e := load[Model](tx, "models", []byte(modelID)); e != nil {
@@ -437,7 +449,13 @@ func (s *Store) Grant(userID, modelID string, enabled bool) error {
 			return e
 		}
 		if !enabled {
-			return releaseQueued(tx, userID, "", modelID, "Model grant revoked before upstream submission")
+			return releaseQueuedWhere(tx, "Model grant revoked before upstream submission", func(j Job) bool {
+				if j.UserID != userID || j.ModelID != modelID {
+					return false
+				}
+				k, err := load[APIKey](tx, "keys", []byte(j.KeyID))
+				return err == nil && !keyCanUse(tx, k, user, modelID)
+			})
 		}
 		return nil
 	})
@@ -445,13 +463,16 @@ func (s *Store) Grant(userID, modelID string, enabled bool) error {
 func (s *Store) Allowed(userID string) ([]Model, error) {
 	allowed := []Model{}
 	e := s.db.View(func(tx *bolt.Tx) error {
+		user, err := load[User](tx, "users", []byte(userID))
+		if err != nil {
+			return err
+		}
 		models, err := list[Model](tx, "models")
 		if err != nil {
 			return err
 		}
 		for _, m := range models {
-			g, e := load[Grant](tx, "grants", key(userID, m.ID))
-			if e == nil && g.Enabled && m.Enabled {
+			if m.Enabled && keyCanUse(tx, APIKey{UserID: userID}, user, m.ID) {
 				allowed = append(allowed, m)
 			}
 		}
@@ -466,8 +487,8 @@ func (s *Store) Defaults() ([]Default, error) {
 }
 func (s *Store) SetDefault(userID, kind, modelID string) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
-		g, e := load[Grant](tx, "grants", key(userID, modelID))
-		if e != nil || !g.Enabled {
+		user, e := load[User](tx, "users", []byte(userID))
+		if e != nil || !keyCanUse(tx, APIKey{UserID: userID}, user, modelID) {
 			return ErrForbidden
 		}
 		m, e := load[Model](tx, "models", []byte(modelID))
@@ -480,12 +501,15 @@ func (s *Store) SetDefault(userID, kind, modelID string) error {
 func (s *Store) DefaultModel(userID, kind string) (Model, error) {
 	var model Model
 	e := s.db.View(func(tx *bolt.Tx) error {
+		user, e := load[User](tx, "users", []byte(userID))
+		if e != nil {
+			return ErrForbidden
+		}
 		d, e := load[Default](tx, "defaults", key(userID, kind))
 		if e != nil {
 			return ErrForbidden
 		}
-		grant, e := load[Grant](tx, "grants", key(userID, d.RouteID))
-		if e != nil || !grant.Enabled {
+		if !keyCanUse(tx, APIKey{UserID: userID}, user, d.RouteID) {
 			return ErrForbidden
 		}
 		model, e = load[Model](tx, "models", []byte(d.RouteID))
@@ -649,7 +673,7 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 		if e != nil || !m.Enabled || m.Kind != kind {
 			return ErrForbidden
 		}
-		if !keyCanUse(tx, currentKey, modelID) {
+		if !keyCanUse(tx, currentKey, currentUser, modelID) {
 			return ErrForbidden
 		}
 		var payload map[string]json.RawMessage
@@ -660,7 +684,7 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 			return ErrInvalid
 		}
 		if kind == "text" {
-			hasFile, changed, err := prepareChatAttachments(payload, m.Provider)
+			hasFile, changed, err := prepareChatAttachments(payload, m)
 			if err != nil {
 				return err
 			}
@@ -836,7 +860,7 @@ func (s *Store) Claim() (*Job, error) {
 			if e != nil || !m.Enabled {
 				continue
 			}
-			if !keyCanUse(tx, k, j.ModelID) {
+			if !keyCanUse(tx, k, u, j.ModelID) {
 				continue
 			}
 			if active[j.PoolID] >= int(m.MaxConcurrent) {

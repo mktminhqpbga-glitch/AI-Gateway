@@ -5,14 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	translatorcommon "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/common"
 )
 
@@ -28,12 +31,25 @@ var (
 	errTextRequestTooLarge = errors.New("Yêu cầu văn bản không có tệp đính kèm vượt 1 MB.")
 )
 
-func readChatJSON(c *gin.Context, body *map[string]json.RawMessage) bool {
+func readChatRequest(c *gin.Context, body *map[string]json.RawMessage) bool {
 	if c.Request.ContentLength > maxChatRequestBytes {
 		sendError(c, errChatRequestTooLarge)
 		return false
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxChatRequestBytes)
+	if mediaType, _, _ := mime.ParseMediaType(c.GetHeader("Content-Type")); mediaType == "multipart/form-data" {
+		payload, err := readChatMultipart(c.Request)
+		if err != nil {
+			var exceeded *http.MaxBytesError
+			if errors.As(err, &exceeded) {
+				err = errChatRequestTooLarge
+			}
+			sendError(c, err)
+			return false
+		}
+		*body = payload
+		return true
+	}
 	raw, err := io.ReadAll(c.Request.Body)
 	var exceeded *http.MaxBytesError
 	switch {
@@ -49,12 +65,12 @@ func readChatJSON(c *gin.Context, body *map[string]json.RawMessage) bool {
 
 // prepareChatAttachments keeps the order of the supplied parts and leaves the
 // original request intact unless a plain text document needs to be inlined.
-func prepareChatAttachments(payload map[string]json.RawMessage, provider string) (hasFile, changed bool, err error) {
+func prepareChatAttachments(payload map[string]json.RawMessage, model Model) (hasFile, changed bool, err error) {
 	var messages []map[string]json.RawMessage
 	if json.Unmarshal(payload["messages"], &messages) != nil {
 		return false, false, nil
 	}
-	nativeAV := provider == "gemini" || provider == "vertex"
+	nativeAV := supportsChatVideo(model)
 	for _, message := range messages {
 		var parts []json.RawMessage
 		if json.Unmarshal(message["content"], &parts) != nil {
@@ -89,6 +105,19 @@ func prepareChatAttachments(payload map[string]json.RawMessage, provider string)
 		payload["messages"], err = json.Marshal(messages)
 	}
 	return hasFile, changed, err
+}
+
+func supportsChatVideo(model Model) bool {
+	switch model.Provider {
+	case "gemini", "vertex":
+		return true
+	case "google":
+		// The OpenAI model catalog reports Google's ownership for built-in Gemini.
+		info := registry.LookupModelInfo(model.UpstreamModel, "gemini")
+		return info != nil && info.Type == "gemini" && slices.Contains(info.SupportedInputModalities, "video")
+	default:
+		return false
+	}
 }
 
 func chatAttachment(raw json.RawMessage, nativeAV bool) (bool, json.RawMessage, error) {

@@ -26,6 +26,7 @@ type AccountCreateRequest struct {
 	Notes             string               `json:"notes"`
 	MonthlyLimit      int64                `json:"monthly_limit"`
 	RequestsPerMinute int64                `json:"requests_per_minute"`
+	AllModels         bool                 `json:"all_models"`
 	Models            []AccountModelChoice `json:"models"`
 }
 
@@ -62,7 +63,7 @@ func catalogAlias(kind, upstream string) string {
 // per-kind defaults together. Invalid model settings roll back everything.
 func (s *Store) CreateAccount(req AccountCreateRequest) (AccountCreated, error) {
 	req.Name, req.AppName, req.Notes = strings.TrimSpace(req.Name), strings.TrimSpace(req.AppName), strings.TrimSpace(req.Notes)
-	if req.Name == "" || len(req.Name) > 100 || len(req.AppName) > 120 || len(req.Notes) > 1000 || req.MonthlyLimit < 0 || req.RequestsPerMinute < 1 || req.RequestsPerMinute > 10000 || len(req.Models) == 0 || len(req.Models) > 3 {
+	if req.Name == "" || len(req.Name) > 100 || len(req.AppName) > 120 || len(req.Notes) > 1000 || req.MonthlyLimit < 0 || req.RequestsPerMinute < 1 || req.RequestsPerMinute > 10000 || (!req.AllModels && len(req.Models) == 0) || len(req.Models) > 3 {
 		return AccountCreated{}, ErrInvalid
 	}
 	used := map[string]bool{}
@@ -85,7 +86,7 @@ func (s *Store) CreateAccount(req AccountCreateRequest) (AccountCreated, error) 
 	}
 	secret := "agw_" + hex.EncodeToString(raw[:])
 	now := timestamp()
-	user := User{ID: id(), Name: req.Name, AppName: req.AppName, Notes: req.Notes, Status: "active", MonthlyLimit: req.MonthlyLimit, CreatedAt: now, UpdatedAt: now}
+	user := User{ID: id(), Name: req.Name, AppName: req.AppName, Notes: req.Notes, Status: "active", MonthlyLimit: req.MonthlyLimit, AllModels: req.AllModels, CreatedAt: now, UpdatedAt: now}
 	k := APIKey{ID: id(), UserID: user.ID, Hash: hashed(secret), Prefix: secret[:8], Status: "active", MonthlyLimit: req.MonthlyLimit, RequestsPerMinute: req.RequestsPerMinute, Scoped: true, Name: "Khóa chính"}
 	result := AccountCreated{User: user, Key: k, Models: make([]Model, 0, len(candidates))}
 	err := s.db.Update(func(tx *bolt.Tx) error {

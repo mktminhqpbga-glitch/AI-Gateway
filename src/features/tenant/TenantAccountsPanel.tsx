@@ -7,11 +7,17 @@ import { tenantRequest } from './tenantApi';
 import styles from './TenantAccountsPanel.module.scss';
 
 type Kind = 'text' | 'image' | 'video';
-type User = { id: string; name: string; app_name?: string; status: string; monthly_limit: number };
+type User = { id: string; name: string; app_name?: string; status: string; monthly_limit: number; all_models?: boolean };
 type Key = { id: string; user_id: string; prefix: string; status: string; monthly_limit: number };
 type Model = { id: string; label: string; kind: Kind; enabled: boolean };
 type Default = { user_id: string; kind: string; route_id: string };
-type Catalog = { id: string; provider: string; image_generation?: boolean; tenant_video_generation?: boolean };
+type Catalog = {
+  id: string;
+  provider: string;
+  image_generation?: boolean;
+  video_generation?: boolean;
+  tenant_video_generation?: boolean;
+};
 type Summary = {
   total: number;
   queued: number;
@@ -47,6 +53,7 @@ export function TenantAccountsPanel({
   const [name, setName] = useState('');
   const [appName, setAppName] = useState('');
   const [quota, setQuota] = useState(0);
+  const [allModels, setAllModels] = useState(false);
   const [rpm, setRpm] = useState(60);
   const [chosen, setChosen] = useState<Record<Kind, string>>({ text: '', image: '', video: '' });
   const [price, setPrice] = useState<Record<Kind, number>>({ text: 1, image: 1, video: 1 });
@@ -160,7 +167,7 @@ export function TenantAccountsPanel({
       setError(t('tenant_ui.video_notice'));
       return;
     }
-    if (!selectedModels.length) {
+    if (!allModels && !selectedModels.length) {
       setError(t('tenant_ui.model_required'));
       return;
     }
@@ -179,6 +186,7 @@ export function TenantAccountsPanel({
         name,
         app_name: appName,
         monthly_limit: quota,
+        all_models: allModels,
         requests_per_minute: rpm,
         models: selectedModels,
       });
@@ -187,6 +195,7 @@ export function TenantAccountsPanel({
       setName('');
       setAppName('');
       setQuota(0);
+      setAllModels(false);
       setChosen({ text: '', image: '', video: '' });
       await refresh();
       setSelected(result.user.id);
@@ -213,11 +222,16 @@ export function TenantAccountsPanel({
         accountKeys.some((key) => key.status === 'active' && key.monthly_limit !== 0))
   );
   const changingQuota = quotaChange !== undefined && quotaChange.error === undefined;
-  const removeCreditLimit = async (userId: string) => {
+  const updateAccountAccess = async (userId: string, modelAccess?: boolean) => {
     if (changingQuota) return;
     setQuotaChange({ userId });
     try {
-      await tenantRequest(`/users/${encodeURIComponent(userId)}/quota/unlimited`, 'POST');
+      const path = `/users/${encodeURIComponent(userId)}`;
+      if (modelAccess === undefined) {
+        await tenantRequest(`${path}/quota/unlimited`, 'POST');
+      } else {
+        await tenantRequest(`${path}/model-access`, 'PUT', { all_models: modelAccess });
+      }
       await refresh();
       setQuotaChange(undefined);
     } catch (failure) {
@@ -396,7 +410,20 @@ export function TenantAccountsPanel({
               </section>
               <div className={styles.accountSettings}>
                 <section className={styles.section}>
-                  <h3>{t('tenant_ui.assigned_models')}</h3>
+                  <div className={styles.sectionHeading}>
+                    <h3>{t('tenant_ui.assigned_models')}</h3>
+                    {active.status === 'active' && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={changingQuota}
+                        onClick={() => void updateAccountAccess(active.id, !active.all_models)}
+                      >
+                        {t(active.all_models ? 'tenant_ui.use_selected_models' : 'tenant_ui.all_enabled_models')}
+                      </button>
+                    )}
+                  </div>
+                  {active.all_models && <p className={styles.hint}>{t('tenant_ui.all_enabled_models_hint')}</p>}
                   <div className={styles.grants}>
                     {kinds.map((kind) => {
                       const entry = defaults.find(
@@ -406,8 +433,10 @@ export function TenantAccountsPanel({
                         <div key={kind}>
                           <span>{t(`tenant_ui.${kind}`)}</span>
                           <strong>
-                            {models.find((model) => model.id === entry?.route_id)?.label ||
-                              t('tenant_ui.not_assigned')}
+                            {active.all_models
+                              ? format(models.filter((model) => model.enabled && model.kind === kind).length)
+                              : models.find((model) => model.id === entry?.route_id)?.label ||
+                                t('tenant_ui.not_assigned')}
                           </strong>
                         </div>
                       );
@@ -423,7 +452,7 @@ export function TenantAccountsPanel({
                         className="btn btn-secondary"
                         disabled={changingQuota}
                         aria-describedby="tenant-credit-limit-scope"
-                        onClick={() => void removeCreditLimit(active.id)}
+                        onClick={() => void updateAccountAccess(active.id)}
                       >
                         {t('tenant_ui.remove_credit_limit')}
                       </button>
@@ -537,6 +566,13 @@ export function TenantAccountsPanel({
               />
             </label>
           </div>
+          <div>
+            <label className={styles.modelAccess}>
+              <input type="checkbox" checked={allModels} onChange={(event) => setAllModels(event.target.checked)} />
+              {t('tenant_ui.all_enabled_models')}
+            </label>
+            {allModels && <p className={styles.hint}>{t('tenant_ui.all_enabled_models_hint')}</p>}
+          </div>
           <div className={styles.choices}>
             {kinds.map((kind) => (
               <section key={kind}>
@@ -555,7 +591,7 @@ export function TenantAccountsPanel({
                       .filter((model) => {
                         if (kind === 'image') return model.image_generation;
                         if (kind === 'video') return model.tenant_video_generation;
-                        return !model.tenant_video_generation;
+                        return !model.image_generation && !model.video_generation && !model.tenant_video_generation;
                       })
                       .map((model) => (
                         <option key={model.id} value={model.id}>
@@ -607,7 +643,7 @@ export function TenantAccountsPanel({
             </button>
             <button
               className="btn btn-primary"
-              disabled={busy || catalogLoading || !catalog.length}
+              disabled={busy || (!allModels && (catalogLoading || !catalog.length))}
             >
               {t(busy ? 'tenant_ui.creating' : 'tenant_ui.create_customer')}
             </button>

@@ -1,6 +1,7 @@
 package tenantcli
 
 import (
+	"bytes"
 	"time"
 
 	"github.com/MoeForge/moego/json"
@@ -20,7 +21,19 @@ type KeyDefault struct {
 	RouteID string `json:"route_id"`
 }
 
+// A blank model_access inherits the account policy. "selected" keeps a
+// per-key allowlist even when the account gives all models to other keys.
+type KeyAccess struct {
+	ModelAccess string            `json:"model_access"`
+	RouteIDs    []string          `json:"route_ids"`
+	Defaults    map[string]string `json:"defaults"`
+}
+
 func (s *Store) IssueScopedKey(userID, name string, limit, rate int64, expiresAt string) (APIKey, string, error) {
+	return s.IssueScopedKeyWithAccess(userID, name, limit, rate, expiresAt, nil)
+}
+
+func (s *Store) IssueScopedKeyWithAccess(userID, name string, limit, rate int64, expiresAt string, access *KeyAccess) (APIKey, string, error) {
 	if len(name) > 100 {
 		return APIKey{}, "", ErrInvalid
 	}
@@ -30,26 +43,100 @@ func (s *Store) IssueScopedKey(userID, name string, limit, rate int64, expiresAt
 			return APIKey{}, "", ErrInvalid
 		}
 	}
-	issued, secret, err := s.IssueKey(userID, limit, rate)
-	if err != nil {
-		return APIKey{}, "", err
-	}
-	err = s.db.Update(func(tx *bolt.Tx) error {
-		item, e := load[APIKey](tx, "keys", []byte(issued.ID))
-		if e != nil {
-			return e
+	return s.issueKey(APIKey{UserID: userID, Name: name, MonthlyLimit: limit, RequestsPerMinute: rate,
+		ExpiresAt: expiresAt, Scoped: true}, access)
+}
+
+func (s *Store) SetKeyAccess(keyID string, access KeyAccess) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		k, err := load[APIKey](tx, "keys", []byte(keyID))
+		if err != nil || !k.Scoped || !keyActive(k) {
+			return ErrForbidden
 		}
-		item.Scoped = true
-		item.Name = name
-		item.ExpiresAt = expiresAt
-		issued = item
-		return save(tx, "keys", []byte(item.ID), item)
+		user, err := load[User](tx, "users", []byte(k.UserID))
+		if err != nil || user.Status != "active" {
+			return ErrForbidden
+		}
+		if err := saveKeyAccess(tx, &k, user, access); err != nil {
+			return err
+		}
+		if err := save(tx, "keys", []byte(k.ID), k); err != nil {
+			return err
+		}
+		return releaseQueuedWhere(tx, "API Key model permission revoked", func(j Job) bool {
+			return j.KeyID == k.ID && !keyCanUse(tx, k, user, j.ModelID)
+		})
 	})
-	if err != nil {
-		_ = s.RevokeKey(issued.ID)
-		return APIKey{}, "", err
+}
+
+func saveKeyAccess(tx *bolt.Tx, k *APIKey, user User, access KeyAccess) error {
+	if access.RouteIDs == nil {
+		return ErrInvalid
 	}
-	return issued, secret, nil
+	switch access.ModelAccess {
+	case "", "all", "selected":
+		k.ModelAccess = access.ModelAccess
+	default:
+		return ErrInvalid
+	}
+	models, err := list[Model](tx, "models")
+	if err != nil {
+		return err
+	}
+	enabled := make(map[string]Model, len(models))
+	for _, m := range models {
+		if m.Enabled {
+			enabled[m.ID] = m
+		}
+	}
+	granted := make(map[string]bool, len(access.RouteIDs))
+	for _, routeID := range access.RouteIDs {
+		if _, exists := enabled[routeID]; !exists {
+			// Retain an existing grant while its route is disabled.
+			previous, err := load[KeyGrant](tx, "key_grants", key(k.ID, routeID))
+			if err != nil || !previous.Enabled {
+				return ErrForbidden
+			}
+		}
+		granted[routeID] = true
+	}
+	for kind, routeID := range access.Defaults {
+		if kind != "text" && kind != "image" && kind != "video" {
+			return ErrInvalid
+		}
+		if routeID != "" && (enabled[routeID].Kind != kind || !(allModelsForKey(*k, user) || granted[routeID])) {
+			return ErrForbidden
+		}
+	}
+
+	grants := tx.Bucket([]byte("key_grants"))
+	cursor := grants.Cursor()
+	prefix := key(k.ID, "")
+	// Gather keys first so cursor deletion cannot skip entries.
+	var previous [][]byte
+	for id, _ := cursor.Seek(prefix); id != nil && bytes.HasPrefix(id, prefix); id, _ = cursor.Next() {
+		previous = append(previous, bytes.Clone(id))
+	}
+	for _, id := range previous {
+		if err := grants.Delete(id); err != nil {
+			return err
+		}
+	}
+	for routeID := range granted {
+		if err := save(tx, "key_grants", key(k.ID, routeID), KeyGrant{k.ID, routeID, true}); err != nil {
+			return err
+		}
+	}
+	for _, kind := range []string{"text", "image", "video"} {
+		if routeID := access.Defaults[kind]; routeID != "" {
+			if err := save(tx, "key_defaults", key(k.ID, kind), KeyDefault{k.ID, kind, routeID}); err != nil {
+				return err
+			}
+		} else if err := tx.Bucket([]byte("key_defaults")).Delete(key(k.ID, kind)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) KeyGrants(keyID string) ([]KeyGrant, error) {
@@ -92,14 +179,21 @@ func (s *Store) GrantKey(keyID, modelID string, enabled bool) error {
 		if e := save(tx, "key_grants", key(keyID, modelID), KeyGrant{keyID, modelID, enabled}); e != nil {
 			return e
 		}
-		if !enabled {
+		if !enabled && !allModelsForKey(k, u) {
 			return releaseQueued(tx, "", keyID, modelID, "API Key model permission revoked")
 		}
 		return nil
 	})
 }
 
-func keyCanUse(tx *bolt.Tx, k APIKey, modelID string) bool {
+func allModelsForKey(k APIKey, user User) bool {
+	return k.ModelAccess == "all" || k.ModelAccess == "" && user.AllModels
+}
+
+func keyCanUse(tx *bolt.Tx, k APIKey, user User, modelID string) bool {
+	if allModelsForKey(k, user) {
+		return true
+	}
 	if k.Scoped {
 		g, e := load[KeyGrant](tx, "key_grants", key(k.ID, modelID))
 		return e == nil && g.Enabled
@@ -124,7 +218,7 @@ func (s *Store) AllowedForKey(k APIKey) ([]Model, error) {
 			return e
 		}
 		for _, m := range models {
-			if m.Enabled && keyCanUse(tx, current, m.ID) {
+			if m.Enabled && keyCanUse(tx, current, user, m.ID) {
 				result = append(result, m)
 			}
 		}
@@ -150,8 +244,12 @@ func (s *Store) SetKeyDefault(keyID, kind, modelID string) error {
 		if e != nil || !k.Scoped || !keyActive(k) {
 			return ErrForbidden
 		}
+		user, e := load[User](tx, "users", []byte(k.UserID))
+		if e != nil || user.Status != "active" {
+			return ErrForbidden
+		}
 		m, e := load[Model](tx, "models", []byte(modelID))
-		if e != nil || !m.Enabled || m.Kind != kind || !keyCanUse(tx, k, modelID) {
+		if e != nil || !m.Enabled || m.Kind != kind || !keyCanUse(tx, k, user, modelID) {
 			return ErrForbidden
 		}
 		return save(tx, "key_defaults", key(keyID, kind), KeyDefault{keyID, kind, modelID})
@@ -205,7 +303,11 @@ func (s *Store) DefaultModelForKey(k APIKey, kind string) (Model, error) {
 			return ErrForbidden
 		}
 		current, e := load[APIKey](tx, "keys", []byte(k.ID))
-		if e != nil || !keyActive(current) || !keyCanUse(tx, current, d.RouteID) {
+		if e != nil || !keyActive(current) {
+			return ErrForbidden
+		}
+		user, e := load[User](tx, "users", []byte(current.UserID))
+		if e != nil || user.Status != "active" || !keyCanUse(tx, current, user, d.RouteID) {
 			return ErrForbidden
 		}
 		model, e = load[Model](tx, "models", []byte(d.RouteID))

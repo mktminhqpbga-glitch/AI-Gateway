@@ -227,10 +227,14 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Dữ liệu tạo tài khoản không hợp lệ"})
 			return
 		}
-		catalog, err := s.tenantCoreCatalog(c.Request.Context())
-		if err != nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Chưa thể xác minh model từ CLI"})
-			return
+		var catalog []map[string]any
+		if len(request.Models) > 0 {
+			var err error
+			catalog, err = s.tenantCoreCatalog(c.Request.Context())
+			if err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Chưa thể xác minh model từ CLI"})
+				return
+			}
 		}
 		providers := make(map[string]string, len(catalog))
 		for _, entry := range catalog {

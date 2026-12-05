@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -20,7 +22,7 @@ func TestGatewayKeepsTenantKeysAndCoreAdministrationSeparate(t *testing.T) {
 	const coreKey = "local-test-core-key"
 	const adminKey = "local-test-admin-key"
 	const videoModel = "grok-imagine-video"
-	const upstreamModel = "gemini-test"
+	const upstreamModel = "gemini-2.5-pro"
 	var chatCalls, rootCalls atomic.Int32
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -39,7 +41,7 @@ func TestGatewayKeepsTenantKeysAndCoreAdministrationSeparate(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/v1/models":
-			_, _ = fmt.Fprintf(w, `{"data":[{"id":%q,"owned_by":"gemini"},{"id":%q,"owned_by":"xai"}]}`, upstreamModel, videoModel)
+			_, _ = fmt.Fprintf(w, `{"data":[{"id":%q,"owned_by":"google"},{"id":%q,"owned_by":"xai"}]}`, upstreamModel, videoModel)
 		case "/v1/chat/completions":
 			chatCalls.Add(1)
 			body, err := io.ReadAll(r.Body)
@@ -47,7 +49,21 @@ func TestGatewayKeepsTenantKeysAndCoreAdministrationSeparate(t *testing.T) {
 				t.Error("core did not receive the configured model")
 			}
 			parts := ojson.GetBytesNoCopy(body, "messages.0.content")
-			if parts.IsArray() {
+			if parts.Get("0.text").String() == "Inspect these attachments" {
+				want := []string{"text", "file", "image_url", "video_url", "text", "file", "image_url", "video_url", "text"}
+				if len(parts.Array()) != len(want) {
+					t.Errorf("multipart reached core with %d parts, want %d", len(parts.Array()), len(want))
+				}
+				for i, kind := range want {
+					if parts.Get(fmt.Sprintf("%d.type", i)).String() != kind {
+						t.Errorf("multipart part %d did not preserve %s", i, kind)
+					}
+				}
+				if parts.Get("1.file.filename").String() != "a.pdf" || parts.Get("5.file.filename").String() != "b.pdf" ||
+					parts.Get("4.text").String() != "Now compare the next set" || parts.Get("8.text").String() != "notes.txt\nExtra context" {
+					t.Error("multipart lost filenames or text")
+				}
+			} else if parts.IsArray() {
 				if len(body) <= 1_000_000 || parts.Get("1.file.filename").String() != "first.pdf" ||
 					parts.Get("2.file.filename").String() != "second.pdf" {
 					t.Error("the Gateway did not forward the large request with both files in order")
@@ -135,9 +151,61 @@ func TestGatewayKeepsTenantKeysAndCoreAdministrationSeparate(t *testing.T) {
 	if rec.Header().Get("X-Tenant-Job-Id") == "" || store.Usage(account.User.ID, account.Key.ID) != 1 {
 		t.Fatal("tenant call did not record exactly one charge")
 	}
+
+	var upload bytes.Buffer
+	parts := multipart.NewWriter(&upload)
+	addField := func(name, value string) {
+		t.Helper()
+		if err := parts.WriteField(name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addFile := func(name, data string) {
+		t.Helper()
+		part, err := parts.CreateFormFile("file", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(part, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addField("model", account.Models[0].ID)
+	for i, prefix := range []string{"a", "b"} {
+		addField("text", []string{"Inspect these attachments", "Now compare the next set"}[i])
+		addFile(prefix+".pdf", "%PDF-1.6 fixture")
+		addFile(prefix+".png", "\x89PNG\r\n\x1a\nfixture")
+		addFile(prefix+".mp4", "\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom")
+	}
+	addFile("notes.txt", "Extra context")
+	if err := parts.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/v1/chat/completions", "/v1/tenant/models/" + account.Models[0].ID + "/text/generate"} {
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(upload.Bytes()))
+		req.Header.Set("Authorization", "Bearer "+account.APIKey)
+		req.Header.Set("Content-Type", parts.FormDataContentType())
+		req.Header.Set("Idempotency-Key", "gateway-test-batch-"+path)
+		rec := httptest.NewRecorder()
+		gateway.ServeHTTP(rec, req)
+		want := http.StatusOK
+		if path != "/v1/chat/completions" {
+			want = http.StatusAccepted
+		}
+		if rec.Code != want {
+			t.Fatalf("multipart %s got HTTP %d: %s", path, rec.Code, rec.Body)
+		}
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for chatCalls.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if chatCalls.Load() != 3 {
+		t.Fatal("both multipart requests must reach the core")
+	}
 	rec = gatewayRequest(gateway, http.MethodPost, "/v8/management/server/connection-test", adminKey,
-		`{"model":"gemini-test","kind":"text"}`, false)
-	if rec.Code != http.StatusOK || !ojson.GetBytesNoCopy(rec.Body.Bytes(), "ok").Bool() || chatCalls.Load() != 2 {
+		fmt.Sprintf(`{"model":%q,"kind":"text"}`, upstreamModel), false)
+	if rec.Code != http.StatusOK || !ojson.GetBytesNoCopy(rec.Body.Bytes(), "ok").Bool() || chatCalls.Load() != 4 {
 		t.Error("connection test did not execute through the core")
 	}
 	if err := store.RevokeKey(account.Key.ID); err != nil {

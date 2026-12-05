@@ -197,6 +197,37 @@ khoản API**. Sao lưu tệp `tenants.db.key` cùng cơ sở dữ liệu tenant
 quyền truy cập vào tệp khóa. Khóa đời cũ chỉ có hash nên cần cấp lại nếu đã mất
 bản gốc.
 
+### Quyền model và gửi nhiều tư liệu để phân tích
+
+Trong **Khách hàng & API → Quản lý khóa**, chọn **Thêm model từ CLI**, chọn
+model, kiểm tra loại và giá, rồi bật và lưu. Khách hàng dùng **Tất cả model
+đã bật** sẽ nhận model mới ngay trên khóa kế thừa quyền của khách hàng. Có thể
+cấp quyền riêng cho một khóa bằng **Chỉ model được chọn**.
+
+Gửi nhiều đoạn văn bản và tệp trong một lần qua `POST /v1/chat/completions`.
+API đọc các trường `text` và `file` theo thứ tự gửi và trả lời bằng văn bản.
+
+```bash
+curl -fsS http://127.0.0.1:8317/v1/chat/completions \
+  -H "Authorization: Bearer ${TENANT_API_KEY}" \
+  --form-string "model=${TENANT_MODEL}" \
+  --form-string 'text=So sánh nội dung của các tư liệu sau.' \
+  -F 'file=@tai-lieu-1.pdf' \
+  -F 'file=@tai-lieu-2.pdf' \
+  -F 'file=@anh-1.png' \
+  -F 'file=@anh-2.jpg' \
+  --form-string 'text=Tóm tắt lời thoại và bố cục của hai clip.' \
+  -F 'file=@clip-1.mp4' \
+  -F 'file=@clip-2.webm'
+```
+
+Chọn ID từ `GET /v1/tenant/models?available=true`. Video gốc có thể giữ âm
+thanh khi model Gemini hỗ trợ đầu vào video. Nếu cần nhận mã tác vụ để theo
+dõi, gửi cùng các trường tới `POST /v1/tenant/models/{model}/text/generate`
+với header `Idempotency-Key` và đặt model trong URL. Giới hạn là 64 phần
+multipart và 20 MB sau mã hóa khi có tệp nhị phân, hoặc 1 MB cho yêu cầu chỉ
+có văn bản.
+
 ### Tạo video Veo bằng khóa khách hàng
 
 Chế độ chạy backend tích hợp dùng **Vertex AI** với tài khoản dịch vụ có quyền gọi Veo trong dự án và vùng đã cấu hình. Tuyến Veo dành cho khóa khách hàng được phục vụ ở chế độ này. Sau khi nhập tài khoản bằng tùy chọn `-vertex-import` hoặc API quản trị hiện có, đặt `location` thành vùng hỗ trợ Veo của dự án và thêm `openapi_models` vào **bản ghi xác thực Vertex trong thư mục auth của CLIProxyAPI**. Giữ nguyên thông tin xác thực có sẵn. Ví dụ trường cần thêm, không kèm thông tin xác thực:

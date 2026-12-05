@@ -9,7 +9,7 @@ paths:
   /v1/models:
     get:
       summary: Tenant-scoped OpenAI model list (legacy keys retain the existing path)
-      description: An agw_ key only receives its own enabled model grants. Legacy credentials continue through the pre-existing CLI authentication and model-list pipeline.
+      description: Lists enabled customer routes for an agw_ key. Keys with all-model access receive newly enabled routes automatically. Legacy credentials continue through the existing CLI model-list pipeline.
       security: [{tenantKey: []}]
       responses:
         '200': {description: OpenAI-compatible filtered models}
@@ -46,7 +46,24 @@ paths:
         The total JSON request limit is 20 MB for inline attachments, including
         base64 overhead, and 1 MB for text-only requests. The server or provider
         may apply a lower limit.
+
+        To upload binary files directly, send multipart/form-data. Repeat text
+        and file fields in the order they should be read. The gateway adds them
+        as one user message after any history in the optional request field.
       security: [{tenantKey: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, messages]
+              properties:
+                model: {type: string}
+                messages: {type: array, items: {type: object}}
+                stream: {type: boolean}
+          multipart/form-data:
+            schema: {$ref: '#/components/schemas/ChatUpload'}
       responses:
         '200': {description: Chat completion}
         '400': {description: Invalid request or attachments unsupported by the selected model}
@@ -76,7 +93,7 @@ paths:
   /v1/tenant/models/{model}/{kind}/{action}:
     post:
       summary: Submit tenant model job
-      description: Text and image generation are available. Verified image and video adapters accept uploaded reference IDs. Media settings depend on the selected model. Muse Web sends them in the prompt. Unsupported media models return 501 before submission.
+      description: Text and image generation are available. Text tasks also accept ordered multipart text and files. Verified image and video adapters accept uploaded reference IDs. Media settings depend on the selected model. Muse Web sends them in the prompt. Unsupported media models return 501 before submission.
       security: [{tenantKey: []}]
       parameters:
         - {name: model, in: path, required: true, schema: {type: string}}
@@ -86,6 +103,8 @@ paths:
       requestBody:
         required: true
         content:
+          multipart/form-data:
+            schema: {$ref: '#/components/schemas/ChatUpload'}
           application/json:
             schema:
               type: object
@@ -197,6 +216,31 @@ paths:
                 monthly_limit: {type: integer, minimum: 0, description: Zero means unlimited}
       responses:
         '200': {description: Quota updated}
+  /v0/management/tenants/users/{user}/quota/unlimited:
+    post:
+      summary: Remove monthly credit limits and enable all-model access for inheriting keys
+      security: [{managementKey: []}]
+      parameters:
+        - {name: user, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Account policy and active key credit limits updated}
+  /v0/management/tenants/users/{user}/model-access:
+    put:
+      summary: Set account-wide model access for inheriting keys
+      security: [{managementKey: []}]
+      parameters:
+        - {name: user, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [all_models]
+              properties:
+                all_models: {type: boolean}
+      responses:
+        '200': {description: Account model policy updated}
   /v0/management/tenants/users/{user}/status:
     post:
       summary: Disable or reactivate a non-deleted user
@@ -361,7 +405,7 @@ paths:
         '200': {description: Quota limits and current reserved usage}
   /v0/management/tenants/users/{user}/keys/scoped:
     post:
-      summary: Create one scoped key (deny-all until model grants are assigned)
+      summary: Create one scoped key with account inheritance or explicit model access
       security: [{managementKey: []}]
       parameters:
         - {name: user, in: path, required: true, schema: {type: string}}
@@ -376,8 +420,22 @@ paths:
                 monthly_limit: {type: integer, minimum: 0}
                 requests_per_minute: {type: integer, minimum: 1, maximum: 10000}
                 expires_at: {type: string, format: date-time}
+                access: {$ref: '#/components/schemas/KeyAccess'}
       responses:
         '201': {description: One-time plaintext API key; copy immediately}
+  /v0/management/tenants/keys/{key}/access:
+    put:
+      summary: Replace a scoped key's model policy, model grants, and defaults together
+      security: [{managementKey: []}]
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/KeyAccess'}
+      responses:
+        '200': {description: Key permissions updated}
   /v0/management/tenants/keys/{key}/grants:
     get:
       summary: Read explicitly assigned model permissions for a scoped key
@@ -484,6 +542,43 @@ paths:
       responses:
         '200': {description: Actual tenant adapter availability}
 components:
+  schemas:
+    KeyAccess:
+      type: object
+      required: [route_ids]
+      properties:
+        model_access:
+          type: string
+          enum: ['', all, selected]
+          description: Use an empty string to inherit the account policy.
+        route_ids: {type: array, items: {type: string}}
+        defaults:
+          type: object
+          properties:
+            text: {type: string}
+            image: {type: string}
+            video: {type: string}
+    ChatUpload:
+      type: object
+      description: |
+        Available for text output. Set model as a field or in request for
+        /v1/chat/completions. The tenant job endpoint uses the model in the URL.
+        Send up to 64 form parts. The resulting JSON must fit within 20 MB with
+        binary attachments, or 1 MB for text-only requests.
+      properties:
+        model: {type: string}
+        stream: {type: boolean}
+        request:
+          type: string
+          description: Optional JSON object with messages and other chat settings. Send as a regular form field.
+        text:
+          type: array
+          items: {type: string}
+          description: Repeated text fields in wire order.
+        file:
+          type: array
+          items: {type: string, format: binary}
+          description: Repeated PDF, UTF-8 text, PNG/JPEG/WebP/GIF or MP4/WebM files. Support for binary inputs depends on the selected model.
   securitySchemes:
     tenantKey: {type: http, scheme: bearer}
     managementKey: {type: apiKey, in: header, name: X-Management-Key}

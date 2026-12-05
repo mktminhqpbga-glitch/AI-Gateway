@@ -12,7 +12,7 @@ import (
 
 func (a *API) standardChatCompletion(c *gin.Context, identity *Identity) {
 	var body map[string]json.RawMessage
-	if !readChatJSON(c, &body) {
+	if !readChatRequest(c, &body) {
 		return
 	}
 	var model string
