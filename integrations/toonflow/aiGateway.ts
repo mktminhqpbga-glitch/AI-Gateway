@@ -1,4 +1,5 @@
-type MediaKind = "image" | "video";
+type MediaKind = "image" | "video" | "voice";
+type OutputKind = "image" | "video" | "audio";
 type SavedTask = { jobId: string; kind: MediaKind };
 type Context = {
   config: { apiKey?: string };
@@ -21,7 +22,13 @@ type VideoRequest = {
   ratio?: string; resolution?: string; generateAudio?: boolean; watermark?: boolean;
   other?: Record<string, unknown>;
 };
-type Asset = { type: "binary"; mediaType: MediaKind; data: Uint8Array; mimeType: string };
+type AudioRequest = {
+  model: string; text?: string; prompt?: string; voice?: string;
+  format?: string; speed?: number; volume?: number; pitch?: number;
+  emotion?: string; language?: string; sampleRate?: number; bitrateKbps?: number;
+  images?: ImageInput[]; audios?: unknown[];
+};
+type Asset = { type: "binary"; mediaType: OutputKind; data: Uint8Array; mimeType: string };
 type MediaItem = { media_id?: unknown };
 type Job = {
   type?: MediaKind; status?: string; archive_expired?: boolean;
@@ -90,17 +97,18 @@ async function readAsset(context: Context, item: MediaItem, kind: MediaKind, sig
   }
   const res = await gatewayFetch(context, "/v1/tenant/media/" + item.media_id, signal);
   const mimeType = (res.headers.get("content-type") ?? "").split(";")[0].trim();
-  if (!mimeType.startsWith(kind + "/")) throw new Error("AI-Gateway 返回了错误的媒体类型。");
+  const outputKind: OutputKind = kind === "voice" ? "audio" : kind;
+  if (!mimeType.startsWith(outputKind + "/")) throw new Error("AI-Gateway trả về loại tệp âm thanh hoặc video không phù hợp.");
   const data = new Uint8Array(await res.arrayBuffer());
   if (data.length === 0) throw new Error("AI-Gateway 返回了空文件。");
-  return { type: "binary", mediaType: kind, data, mimeType };
+  return { type: "binary", mediaType: outputKind, data, mimeType };
 }
 
 async function finish(context: Context, task: SavedTask, signal: AbortSignal): Promise<Asset[]> {
   for (;;) {
     const res = await gatewayFetch(context, "/v1/tenant/jobs/" + task.jobId, signal);
     const job = await res.json() as Job;
-    if (job.type !== task.kind) throw new Error("任务类型不匹配。");
+    if (job.type !== task.kind) throw new Error("Tác vụ trả về không đúng loại phương tiện.");
     if (job.archive_expired || terminal.includes(job.status ?? "")) {
       throw Object.assign(new Error("AI-Gateway 任务失败、已取消或结果已过期。"), { code: "MEDIA_TASK_FAILED" });
     }
@@ -218,7 +226,7 @@ export default {
   apiUrl: "http://127.0.0.1:8317/v1",
   modelsUrl: "http://127.0.0.1:8317/v1/tenant/models?available=true",
   protocol: "openai-completions",
-  readme: "Dùng API key khách hàng được cấp quyền cho các model cần dùng. Sau khi lưu khóa, tải danh sách model. Hỗ trợ tạo ảnh từ văn bản hoặc ảnh tham chiếu, và tạo video từ văn bản hoặc ảnh tham chiếu.",
+  readme: "Dùng API key khách hàng được cấp quyền cho các model cần dùng. Sau khi lưu khóa, tải danh sách model. Hỗ trợ ảnh, video và kiến trúc tạo giọng nói Voice/Audio. Mục Voice/Audio đang ở trạng thái CHƯA KÍCH HOẠT vì CLI chưa có model TTS đã xác minh hoặc được cấp quyền. Không tạo nhạc hay giọng nói bằng model khác để thay thế.",
   rules: [{ type: "input", field: "apiKey", title: "API key khách hàng", value: "", props: { type: "password", autocomplete: "off" } }],
   models: [
     {
@@ -341,14 +349,77 @@ export default {
         },
         {
           "field": "museSeconds",
-          "title": "Thời lượng đoạn video (giây, 0–10; 0 = chưa tạo)",
-          "type": "inputNumber",
-          "value": 10,
-          "props": { "min": 0, "max": 10, "step": 1, "precision": 0, "controls": true }
+          "options": [
+            {
+              "label": "Mặc định",
+              "value": ""
+            },
+            {
+              "label": "1",
+              "value": "1"
+            },
+            {
+              "label": "2",
+              "value": "2"
+            },
+            {
+              "label": "3",
+              "value": "3"
+            },
+            {
+              "label": "4",
+              "value": "4"
+            },
+            {
+              "label": "5",
+              "value": "5"
+            },
+            {
+              "label": "6",
+              "value": "6"
+            },
+            {
+              "label": "7",
+              "value": "7"
+            },
+            {
+              "label": "8",
+              "value": "8"
+            },
+            {
+              "label": "9",
+              "value": "9"
+            },
+            {
+              "label": "10",
+              "value": "10"
+            },
+            {
+              "label": "11",
+              "value": "11"
+            },
+            {
+              "label": "12",
+              "value": "12"
+            },
+            {
+              "label": "13",
+              "value": "13"
+            },
+            {
+              "label": "14",
+              "value": "14"
+            },
+            {
+              "label": "15",
+              "value": "15"
+            }
+          ],
+          "title": "Thời lượng yêu cầu trong prompt (giây)",
+          "type": "select",
+          "value": ""
         }
       ],
-      // Không dùng bộ chọn thời lượng/độ phân giải cố định của nút; mọi lựa chọn thời lượng
-      // được quản lý qua thanh kéo museSeconds. Vẫn khai báo tỷ lệ thực Muse hỗ trợ.
       "durationResolutionMap": [
         {
           "duration": [],
@@ -374,6 +445,17 @@ export default {
           "imageReference:7"
         ]
       ]
+    },
+    {
+      "id": "voice-chua-co-model-duoc-xac-minh",
+      "label": "Voice / Audio — chưa có model TTS được xác minh",
+      "type": "audio",
+      "default": false,
+      "provider": "unconfigured",
+      "tenant_generation_available": false,
+      "reference_upload_available": false,
+      "disabled": true,
+      "description": "Chỉ là mục trạng thái, không phải model tạo âm thanh. Cần cấu hình nhà cung cấp TTS xAI và cấp quyền Voice trong Khách hàng & API; tạo nhạc AI chưa có adapter xác minh."
     }
   ],
   async generateImage(this: Context, request: ImageRequest): Promise<Asset[]> {
@@ -479,8 +561,36 @@ export default {
 
     return generate(this, request.model, request.prompt, "video", fields, images);
   },
+  async generateAudio(this: Context, request: AudioRequest): Promise<Asset[]> {
+    // Mục Voice trạng thái tuyệt đối không được gửi tác vụ hoặc trừ credit.
+    if (request.model === "voice-chua-co-model-duoc-xac-minh") {
+      throw rejectedBeforeSubmission("Voice/Audio chưa khả dụng: AI-Gateway chưa có model TTS đã xác minh. Hãy cấu hình xAI TTS trong CLI rồi cấp quyền Voice cho API key khách hàng. Không có tác vụ nào được gửi.");
+    }
+    const text = (request.text ?? request.prompt ?? "").trim();
+    if (!text || text.length > 60000) {
+      throw rejectedBeforeSubmission("Voice TTS cần văn bản từ 1 đến 60.000 ký tự.");
+    }
+    if (request.images?.length || request.audios?.length || request.speed != null || request.volume != null ||
+        request.pitch != null || request.emotion || request.language || request.sampleRate != null || request.bitrateKbps != null) {
+      throw rejectedBeforeSubmission("Voice TTS hiện chỉ nhận văn bản, tên giọng và định dạng xuất. Các chế độ âm thanh tham chiếu, nhạc và điều chỉnh giọng nâng cao chưa có adapter được xác minh.");
+    }
+    const format = (request.format || "mp3").trim().toLowerCase();
+    if (!["mp3", "wav", "flac", "opus"].includes(format)) {
+      throw rejectedBeforeSubmission("Voice TTS chỉ hỗ trợ định dạng mp3, wav, flac hoặc opus.");
+    }
+    const signal = signalFor(this);
+    // Kiểm tra bằng GET trước mọi POST tạo âm thanh; chưa có model sẽ không phát sinh phí.
+    const response = await gatewayFetch(this, "/v1/tenant/capabilities", signal);
+    const data = await response.json() as { data?: { model?: string; type?: string; generate?: boolean }[] };
+    if (!data.data?.some(item => item.model === request.model && item.type === "voice" && item.generate === true)) {
+      throw rejectedBeforeSubmission("Model Voice chưa được cấp quyền hoặc chưa có nhà cung cấp TTS đã xác minh trong CLI. Không có tác vụ âm thanh nào được gửi.");
+    }
+    const fields: Record<string, string> = { input: text, task: "tts", response_format: format };
+    if (request.voice?.trim()) fields.voice = request.voice.trim();
+    return generate(this, request.model, text, "voice", fields);
+  },
   async resumeTask(this: Context, data: Record<string, unknown>): Promise<Asset[]> {
-    if (typeof data?.jobId !== "string" || !idPattern.test(data.jobId) || (data.kind !== "image" && data.kind !== "video")) {
+    if (typeof data?.jobId !== "string" || !idPattern.test(data.jobId) || (data.kind !== "image" && data.kind !== "video" && data.kind !== "voice")) {
       throw new Error("无法恢复：任务编号或类型无效。");
     }
     return finish(this, { jobId: data.jobId, kind: data.kind }, signalFor(this));

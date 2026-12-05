@@ -18,3 +18,11 @@ Cấu hình AI-Gateway nằm tại `http://127.0.0.1:8317`. API Key khách hàng
 - Một video dài (ví dụ 60 giây) có thể được dựng từ nhiều đoạn dài tối đa 10 giây rồi ghép lại bằng công cụ biên tập; **plugin này chưa tự gửi nhiều tác vụ hoặc tự ghép video**. Không tự chạy lại tác vụ có trạng thái chưa xác định để tránh phát sinh phí.
 
 **Lưu ý về giao diện:** phiên bản biểu mẫu ToonFlow hiện tại chưa đăng ký `ElSlider`, vì vậy trường `slider` chỉ hiển thị nhãn. `inputNumber` là điều khiển khả dụng không đòi hỏi sửa mã nguồn ToonFlow.
+
+## Voice / Audio trong giao diện nhà cung cấp
+
+- Trong cửa sổ chỉnh sửa nhà cung cấp AI-Gateway có thêm dòng **Voice / Audio — chưa có model TTS được xác minh**. Đây là **mục trạng thái không có quyền tạo media**, không phải mô hình thật. Không gửi tác vụ khi người dùng chọn mục này.
+- Backend CLI đã có luồng `voice/generate` dành cho TTS xAI, nhưng **chưa có model Voice khả dụng** trong danh mục và chưa có khách hàng được cấp model Voice. Không tự chuyển `gemini-music` (hoặc các model chat) sang giọng nói hay âm nhạc.
+- Tệp provider đã chuẩn bị `generateAudio`: chỉ khi API `GET /v1/tenant/capabilities` chứng thực model `type: voice`, `generate: true`, adapter mới cho phép gửi `POST /v1/tenant/models/{model}/voice/generate`. Kết quả âm thanh trả qua `media_id` và lưu dưới dạng `audio`.
+- Để kích hoạt thật, cần kết nối/cấp quyền xAI TTS trong CLI, tạo route Voice cho khách hàng, thay mục trạng thái bằng **alias route Voice thật** tương ứng và tải lại danh sách model. Không yêu cầu API tạo thử có tính phí chỉ để kiểm tra model.
+- API tạo nhạc vẫn chưa có adapter được xác minh và không được bật.
