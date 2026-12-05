@@ -71,19 +71,21 @@ def open_worker_listener(handler, port, managed, port_path):
         if not managed or error.errno != errno.EADDRINUSE:
             raise
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    if managed or port_path.exists():
-        temporary = None
-        try:
-            with tempfile.NamedTemporaryFile(mode="w", dir=port_path.parent, delete=False) as temp:
-                temporary = Path(temp.name)
-                temp.write(f"{server.server_port}\n")
-            temporary.replace(port_path)
-        except OSError:
-            server.server_close()
-            raise
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+    # Publish the actual port for both managed and manually started workers.
+    # Otherwise Gateway may try to launch a second worker while the first one
+    # still holds worker.lock (e.g. a manual worker bound to port 8766).
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=port_path.parent, delete=False) as temp:
+            temporary = Path(temp.name)
+            temp.write(f"{server.server_port}\n")
+        temporary.replace(port_path)
+    except OSError:
+        server.server_close()
+        raise
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     return server
 
 

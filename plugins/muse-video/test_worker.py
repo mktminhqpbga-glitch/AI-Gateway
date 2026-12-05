@@ -25,6 +25,16 @@ SECOND_ID = "b" * 32
 
 
 class WorkerTests(unittest.TestCase):
+    def test_manual_listener_publishes_port_for_gateway_reconnection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            port_path = state / "plugin.port"
+            handler = worker_http_handler(Jobs(state), "test-muse-worker-token-long")
+            with open_worker_listener(handler, 0, False, port_path) as worker:
+                self.assertEqual(worker.server_address[0], "127.0.0.1")
+                self.assertEqual(int(port_path.read_text()), worker.server_port)
+                self.assertEqual(port_path.stat().st_mode & 0o777, 0o600)
+
     def test_managed_listener_reuses_a_free_port_after_conflict(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)
