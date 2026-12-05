@@ -12,6 +12,7 @@
       "settled_no_result": "Settled, result missing"
     },
     "warehouse": "Task warehouse",
+    "merge_videos": "Объединить видео",
     "warehouse_description": "Stored requests, results and delivery history across customer accounts.",
     "customers_title": "Customers & API",
     "customers_description": "Customer access, API keys and model permissions.",

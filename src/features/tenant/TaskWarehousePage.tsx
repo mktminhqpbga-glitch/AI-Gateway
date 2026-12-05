@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '@/stores';
 import { tenantRequest } from './tenantApi';
@@ -9,7 +9,7 @@ import styles from './TenantPage.module.scss';
 type User = { id: string; name: string };
 type Key = { id: string; name?: string; prefix: string; user_id: string };
 
-export function TaskWarehousePage() {
+export function TaskWarehousePage({ videoMergeRoute }: { videoMergeRoute?: string }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -53,6 +53,11 @@ export function TaskWarehousePage() {
           <h1>{t('tenant_ui.warehouse')}</h1>
           <p>{t('tenant_ui.warehouse_description')}</p>
         </div>
+        {videoMergeRoute && (
+          <Link className="btn btn-secondary" to={videoMergeRoute}>
+            {t('tenant_ui.merge_videos')}
+          </Link>
+        )}
       </header>
       {loading && (
         <p role="status" className={styles.loading}>

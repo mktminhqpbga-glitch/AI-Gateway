@@ -18,7 +18,7 @@ import { LogsPage } from '@/features/logs/LogsPage';
 import { SystemPage } from '@/pages/SystemPage';
 import { useAuthStore } from '@/stores';
 
-const createMainRoutes = (supportsPlugin: boolean) => [
+const createMainRoutes = (supportsPlugin: boolean, videoMergeRoute?: string) => [
   { path: '/', element: <DashboardPage /> },
   { path: '/dashboard', element: <DashboardPage /> },
   { path: '/settings', element: <Navigate to="/config" replace /> },
@@ -34,7 +34,7 @@ const createMainRoutes = (supportsPlugin: boolean) => [
   { path: '/routing', element: <RoutingPage /> },
   { path: '/quota', element: <QuotaPage /> },
   { path: '/tenants', element: <TenantPage /> },
-  { path: '/tasks', element: <TaskWarehousePage /> },
+  { path: '/tasks', element: <TaskWarehousePage videoMergeRoute={videoMergeRoute} /> },
   { path: '/connection-test', element: <ConnectionTestPage /> },
   ...(supportsPlugin
     ? [
@@ -55,7 +55,13 @@ const createMainRoutes = (supportsPlugin: boolean) => [
   { path: '*', element: <Navigate to="/" replace /> },
 ];
 
-export function MainRoutes({ location }: { location?: Location }) {
+export function MainRoutes({
+  location,
+  videoMergeRoute,
+}: {
+  location?: Location;
+  videoMergeRoute?: string;
+}) {
   const supportsPlugin = useAuthStore((state) => state.supportsPlugin);
-  return useRoutes(createMainRoutes(supportsPlugin), location);
+  return useRoutes(createMainRoutes(supportsPlugin, videoMergeRoute), location);
 }

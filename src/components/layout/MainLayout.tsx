@@ -1250,7 +1250,12 @@ export function MainLayout() {
           >
             <PluginProviderLogos.Provider value={currentPluginData?.logos ?? EMPTY_PROVIDER_LOGOS}>
               <PageTransition
-                render={(location) => <MainRoutes location={location} />}
+                render={(location) => (
+                  <MainRoutes
+                    location={location}
+                    videoMergeRoute={pluginResources.find((item) => item.pluginID === 'video-merge')?.route}
+                  />
+                )}
                 getRouteOrder={getRouteOrder}
                 getTransitionVariant={getTransitionVariant}
                 scrollContainerRef={contentRef}

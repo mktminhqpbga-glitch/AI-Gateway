@@ -12,6 +12,7 @@
       "settled_no_result": "Đã tính phí, thiếu kết quả"
     },
     "warehouse": "Kho tác vụ",
+    "merge_videos": "Ghép video",
     "warehouse_description": "Lưu trữ yêu cầu, kết quả và lịch sử gửi của các tài khoản khách hàng.",
     "customers_title": "Khách hàng & API",
     "customers_description": "Quản lý khách hàng, khóa API và quyền truy cập model.",

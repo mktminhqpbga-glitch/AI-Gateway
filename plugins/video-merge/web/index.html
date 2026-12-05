@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Ghép video</title>
+    <link rel="stylesheet" href="./style.css">
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Ghép video</h1>
+      <p>Chọn từ 2 clip. Video xuất theo thứ tự từ trên xuống.</p>
+
+      <label for="videos">Thêm clip</label>
+      <input id="videos" type="file" accept="video/*,.mkv" multiple>
+      <ol id="clips" aria-label="Thứ tự clip"></ol>
+
+      <div class="actions">
+        <button id="merge" type="button" disabled>Ghép video</button>
+        <button id="cancel" type="button" hidden>Hủy ghép</button>
+      </div>
+      <p id="status" role="status" aria-live="polite"></p>
+      <p id="error" role="alert" hidden></p>
+      <section id="result" hidden aria-label="Video đã ghép">
+        <video id="preview" controls playsinline preload="metadata"></video>
+        <a id="download" download="video-da-ghep.mp4">Tải video MP4</a>
+      </section>
+    </main>
+  </body>
+</html>

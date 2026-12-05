@@ -7,6 +7,7 @@ The split deployment runs two programs. CLIProxyAPI is the official release bina
 | CLIProxyAPI | Official APIs, provider configuration, OAuth, and model catalog |
 | AI-Gateway customer API | Scoped keys, model grants, credit reservation, stored jobs, media, and chat attachments |
 | Muse Video worker | Browser profile, sign-in, proxy, ordered references, and video delivery. See [Muse Video](muse-video/README.md). |
+| Video Merge | CLIProxyAPI plugin that joins local video files in the browser. See [Ghép video](video-merge/README.md). |
 | Connection test | Admin-only text, image, and video checks against CLIProxyAPI with the existing timeout |
 
 ## Try the split deployment
