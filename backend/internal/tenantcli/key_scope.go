@@ -159,7 +159,7 @@ func (s *Store) SetKeyDefault(keyID, kind, modelID string) error {
 }
 
 func (s *Store) ClearKeyDefault(keyID, kind string) error {
-	if kind != "text" && kind != "image" && kind != "video" {
+	if kind != "text" && kind != "image" && kind != "video" && kind != "voice" {
 		return ErrInvalid
 	}
 	return s.db.Update(func(tx *bolt.Tx) error {

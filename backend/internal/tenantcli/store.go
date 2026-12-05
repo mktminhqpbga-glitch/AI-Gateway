@@ -375,7 +375,7 @@ func validModel(m Model) bool {
 	if !validSlug(m.ID) || !validSlug(m.PoolID) || m.Label == "" || m.Provider == "" || m.UpstreamModel == "" || m.MaxConcurrent < 1 || m.MaxConcurrent > 128 || m.PriceCredits < 0 || m.PriceCredits > 1000000000 || m.MaxUnits < 1 || m.MaxUnits > 1000000 {
 		return false
 	}
-	if m.Kind != "text" && m.Kind != "image" && m.Kind != "video" {
+	if m.Kind != "text" && m.Kind != "image" && m.Kind != "video" && m.Kind != "voice" {
 		return false
 	}
 	switch m.PricingUnit {
@@ -619,7 +619,7 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 		if action != "generate" && action != "edit" {
 			return Job{}, ErrInvalid
 		}
-	} else if kind != "text" && kind != "video" || action != "generate" {
+	} else if kind != "text" && kind != "video" && kind != "voice" || action != "generate" {
 		return Job{}, ErrInvalid
 	}
 	payloadHash := hashed(modelID + "|" + kind + "|" + action + "|" + string(input))
@@ -656,8 +656,45 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 		if e = json.Unmarshal(input, &payload); e != nil {
 			return ErrInvalid
 		}
-		if len(payload["prompt"]) == 0 && len(payload["messages"]) == 0 {
+		if len(payload["prompt"]) == 0 && len(payload["messages"]) == 0 && (kind != "voice" || len(payload["input"]) == 0 && len(payload["text"]) == 0) {
 			return ErrInvalid
+		}
+		if kind == "voice" {
+			var text string
+			for _, field := range []string{"input", "text", "prompt"} {
+				if raw := payload[field]; len(raw) > 0 {
+					if json.Unmarshal(raw, &text) != nil {
+						return ErrInvalid
+					}
+					if strings.TrimSpace(text) != "" {
+						break
+					}
+				}
+			}
+			if len([]rune(strings.TrimSpace(text))) == 0 || len([]rune(text)) > 60000 {
+				return ErrInvalid
+			}
+			if raw := payload["task"]; len(raw) > 0 {
+				var task string
+				if json.Unmarshal(raw, &task) != nil || task != "tts" {
+					return fmt.Errorf("%w: tạo nhạc AI chưa có nhà cung cấp được xác minh", ErrInvalid)
+				}
+			}
+			if raw := payload["response_format"]; len(raw) > 0 {
+				var format string
+				if json.Unmarshal(raw, &format) != nil || format != "mp3" && format != "wav" && format != "flac" && format != "opus" {
+					return ErrInvalid
+				}
+			}
+			canonical, err := json.Marshal(strings.TrimSpace(text))
+			if err != nil {
+				return ErrInvalid
+			}
+			payload["input"] = canonical
+			input, err = json.Marshal(payload)
+			if err != nil || len(input) > defaultRequestBytes {
+				return ErrInvalid
+			}
 		}
 		if kind == "text" {
 			hasFile, changed, err := prepareChatAttachments(payload, m.Provider)
@@ -687,7 +724,7 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 				return ErrInvalid
 			}
 		}
-		if kind == "video" || action == "edit" {
+		if kind == "video" || kind == "voice" || action == "edit" {
 			// Media references must be uploaded and scoped before reservation;
 			// provider URLs and inline data would bypass ownership and size checks.
 			for _, field := range []string{"images", "image", "image_url", "reference_images", "reference_image_urls", "input_reference", "mask", "videos", "files", "audios"} {
@@ -700,7 +737,7 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 			}
 		}
 		if raw := payload["references"]; len(raw) > 0 && string(raw) != "[]" && string(raw) != "null" {
-			if kind == "text" || kind == "image" && action != "edit" {
+			if kind == "text" || kind == "voice" || kind == "image" && action != "edit" {
 				return ErrInvalid
 			}
 			var refs []string

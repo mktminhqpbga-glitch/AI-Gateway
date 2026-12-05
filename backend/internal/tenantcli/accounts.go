@@ -62,13 +62,13 @@ func catalogAlias(kind, upstream string) string {
 // per-kind defaults together. Invalid model settings roll back everything.
 func (s *Store) CreateAccount(req AccountCreateRequest) (AccountCreated, error) {
 	req.Name, req.AppName, req.Notes = strings.TrimSpace(req.Name), strings.TrimSpace(req.AppName), strings.TrimSpace(req.Notes)
-	if req.Name == "" || len(req.Name) > 100 || len(req.AppName) > 120 || len(req.Notes) > 1000 || req.MonthlyLimit < 0 || req.RequestsPerMinute < 1 || req.RequestsPerMinute > 10000 || len(req.Models) == 0 || len(req.Models) > 3 {
+	if req.Name == "" || len(req.Name) > 100 || len(req.AppName) > 120 || len(req.Notes) > 1000 || req.MonthlyLimit < 0 || req.RequestsPerMinute < 1 || req.RequestsPerMinute > 10000 || len(req.Models) == 0 || len(req.Models) > 4 {
 		return AccountCreated{}, ErrInvalid
 	}
 	used := map[string]bool{}
 	candidates := make([]Model, 0, len(req.Models))
 	for _, choice := range req.Models {
-		if choice.Kind != "text" && choice.Kind != "image" && choice.Kind != "video" || used[choice.Kind] || choice.UpstreamModel == "" || len(choice.UpstreamModel) > 200 || choice.Provider == "" || len(choice.Provider) > 100 || choice.PriceCredits < 0 || choice.PriceCredits > 1000000000 {
+		if choice.Kind != "text" && choice.Kind != "image" && choice.Kind != "video" && choice.Kind != "voice" || used[choice.Kind] || choice.UpstreamModel == "" || len(choice.UpstreamModel) > 200 || choice.Provider == "" || len(choice.Provider) > 100 || choice.PriceCredits < 0 || choice.PriceCredits > 1000000000 {
 			return AccountCreated{}, ErrInvalid
 		}
 		used[choice.Kind] = true
@@ -182,7 +182,7 @@ type TaskSummary struct {
 }
 
 func (s *Store) TaskOverview(userID string) (TaskSummary, error) {
-	out := TaskSummary{ByKind: map[string]int{"text": 0, "image": 0, "video": 0}}
+	out := TaskSummary{ByKind: map[string]int{"text": 0, "image": 0, "video": 0, "voice": 0}}
 	err := s.db.View(func(tx *bolt.Tx) error {
 		return tx.Bucket([]byte("jobs")).ForEach(func(_, value []byte) error {
 			var j Job

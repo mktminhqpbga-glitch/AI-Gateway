@@ -24,6 +24,7 @@ type API struct {
 	Store                  *Store
 	Executor               Executor
 	MediaEnabled           func(Model, string) bool
+	VoiceAvailable         func() bool
 	VideoReferencesEnabled func(Model) bool
 	mu                     sync.Mutex
 	workers                map[string]struct{}
@@ -334,11 +335,13 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 		c.JSON(http.StatusOK, gin.H{"data": items, "total": total, "limit": limit, "offset": offset})
 	})
 	g.GET("/capabilities", func(c *gin.Context) {
+		voiceReady := a.VoiceAvailable != nil && a.VoiceAvailable()
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{
 			"text_generate": true, "image_generate": true,
 			"image_edit": a.MediaEnabled != nil, "video_generate": a.MediaEnabled != nil,
+			"voice_generate":   voiceReady,
 			"reference_upload": a.MediaEnabled != nil, "audio_input": false, "document_input": false,
-			"note": "Video HTTP hỗ trợ model xAI; chỉnh ảnh dùng model được CLI xác minh. Media lưu riêng và có quyền theo API Key.",
+			"note": "Voice TTS chỉ bật với model xAI có nguồn cung cấp đã xác minh; tạo nhạc AI chưa hỗ trợ. Video và ảnh dùng adapter đã xác minh. Media lưu riêng theo API Key.",
 		}})
 	})
 	g.DELETE("/users/:user", func(c *gin.Context) {
@@ -551,6 +554,10 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 		}
 		if model.PoolID == "" {
 			model.PoolID = model.Provider
+		}
+		if model.Kind == "voice" && model.Enabled && (a.MediaEnabled == nil || !a.MediaEnabled(model, "generate")) {
+			sendError(c, fmt.Errorf("%w: model Voice chưa có adapter TTS và nguồn cung cấp được xác minh", ErrInvalid))
+			return
 		}
 		if e := a.Store.UpsertModel(model); e != nil {
 			sendError(c, e)
@@ -929,7 +936,7 @@ func (a *API) submit(c *gin.Context, modelID, kind, action string) {
 	if !a.rateLimit(c) {
 		return
 	}
-	if kind == "video" || action == "edit" {
+	if kind == "video" || kind == "voice" || action == "edit" {
 		models, err := a.Store.Models()
 		if err != nil {
 			sendError(c, err)

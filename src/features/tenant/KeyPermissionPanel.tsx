@@ -5,7 +5,7 @@ import { useNotificationStore } from '@/stores/useNotificationStore';
 import { tenantRequest } from './tenantApi';
 import styles from './KeyPermissionPanel.module.scss';
 
-type Kind = 'text' | 'image' | 'video';
+type Kind = 'text' | 'image' | 'video' | 'voice';
 export type TenantModel = {
   id: string;
   label: string;
@@ -29,6 +29,7 @@ type Capabilities = {
   text_generate: boolean;
   image_generate: boolean;
   video_generate: boolean;
+  voice_generate?: boolean;
   note?: string;
 };
 type CreatedKey = { id: string; api_key: string; prefix: string };
@@ -36,11 +37,12 @@ const groups: { kind: Kind; label: string; help: string }[] = [
   { kind: 'text', label: 'Văn bản', help: 'Gửi prompt và nhận văn bản từ model được phép.' },
   { kind: 'image', label: 'Hình ảnh', help: 'Tạo ảnh từ văn bản. Ảnh tham chiếu cần adapter riêng.' },
   { kind: 'video', label: 'Video', help: 'Chỉ khả dụng sau khi backend video có polling và lưu kết quả.' },
+  { kind: 'voice', label: 'Voice', help: 'Tạo giọng nói TTS qua model đã xác minh. Tạo nhạc sẽ xuất hiện khi có provider tương thích.' },
 ];
-const emptyDefaults: Record<Kind, string> = { text: '', image: '', video: '' };
+const emptyDefaults: Record<Kind, string> = { text: '', image: '', video: '', voice: '' };
 const getCapabilities = (): Promise<{ data: Capabilities }> => tenantRequest('/capabilities');
 const isCapable = (cap: Capabilities | null, kind: Kind): boolean =>
-  cap !== null && (kind === 'text' ? cap.text_generate : kind === 'image' ? cap.image_generate : cap.video_generate);
+  cap !== null && (kind === 'text' ? cap.text_generate : kind === 'image' ? cap.image_generate : kind === 'video' ? cap.video_generate : cap.voice_generate === true);
 
 export function KeyPermissionPanel({
   users,
@@ -116,6 +118,7 @@ export function KeyPermissionPanel({
         text: prior.text === id ? '' : prior.text,
         image: prior.image === id ? '' : prior.image,
         video: prior.video === id ? '' : prior.video,
+        voice: prior.voice === id ? '' : prior.voice,
       }));
     }
   };
@@ -230,7 +233,7 @@ export function KeyPermissionPanel({
         {mode === 'edit' && scopedKey && !scopedKey.scoped ? (
           <div className={styles.warning}>Khóa cũ đang kế thừa quyền cấp theo khách hàng. Không chỉnh quyền theo khóa trên màn hình này để tránh thay đổi quyền của khóa khác. Hãy tạo khóa phân quyền riêng và thu hồi khóa cũ khi phù hợp.</div>
         ) : <>
-          <h3>Quyền theo ba nhóm chức năng</h3>
+          <h3>Quyền theo bốn nhóm chức năng</h3>
           <div className={styles.groups}>
             {groups.map((group) => {
               const supported = isCapable(capabilities, group.kind);

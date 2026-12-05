@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './styles/global.scss';
 import './tenant.scss';
 
-type MediaKind='text'|'image'|'video';
+type MediaKind='text'|'image'|'video'|'voice';
 type User={id:string;name:string;status:string;monthly_limit:number};
 type PricingUnit='request'|'k_tokens'|'image'|'video_second';
 type Route={id:string;label:string;kind:MediaKind;provider:string;upstream_model:string;pool_id:string;max_concurrent:number;price_credits:number;pricing_unit:PricingUnit;max_units:number;enabled:boolean;input_mimes:string[]};
@@ -17,8 +17,8 @@ type Job={id:string;model:string;type:string;status:string;error:string|null;cre
 type KeyUsage={key_id:string;user_id:string;spent_or_reserved_credits:number;limit:number|null};
 type UserPrice={user_id:string;route_id:string;unit_price:number};
 type BillingEvent={id:string;job_id:string;user_id:string;key_id:string;event:string;credits:number;recorded_at:string};
-type Capabilities={text_generate:boolean;image_generate:boolean;image_edit:boolean;video_generate:boolean;reference_upload:boolean;audio_input:boolean;document_input:boolean;note:string};
-const categories=[{id:'text',label:'Văn bản',icon:'T'},{id:'image',label:'Hình ảnh',icon:'I'},{id:'video',label:'Video',icon:'V'}] as const;
+type Capabilities={text_generate:boolean;image_generate:boolean;image_edit:boolean;video_generate:boolean;voice_generate?:boolean;reference_upload:boolean;audio_input:boolean;document_input:boolean;note:string};
+const categories=[{id:'text',label:'Văn bản',icon:'T'},{id:'image',label:'Hình ảnh',icon:'I'},{id:'video',label:'Video',icon:'V'},{id:'voice',label:'Voice',icon:'A'}] as const;
 
 export function App() {
   const [token,setToken]=useState('');
@@ -130,7 +130,7 @@ export function App() {
     finally{if(!signal.aborted)setSaving(false);}
   }
   function selectKind(next:MediaKind){
-    setKind(next);setProvider(next==='video'?'xai':'codex');setPool(next==='video'?'xai':'codex');
+    setKind(next);setProvider(next==='video'||next==='voice'?'xai':'codex');setPool(next==='video'||next==='voice'?'xai':'codex');
     setPricingUnit('request');setMaxUnits(1);
   }
   const granted=(uid:string,rid:string)=>grants.some(g=>g.user_id===uid&&g.route_id===rid&&g.enabled);
@@ -188,7 +188,7 @@ export function App() {
         <div className="card"><span>Khóa API</span><strong>{keys.filter(x=>x.status==='active').length}</strong></div>
         <div className="card"><span>Chờ xử lý</span><strong>{jobs.filter(x=>x.status==='queued').length}</strong></div>
       </div>
-      {capabilities&&section!=='docs'&&<div className="tg-capability-bar"><strong>Khả năng tenant:</strong><span className="tg-on">Văn bản {capabilities.text_generate?'có adapter':'chưa hỗ trợ'}</span><span className={capabilities.image_generate?'tg-on':'tg-off'}>Tạo ảnh {capabilities.image_generate?'có adapter':'chưa hỗ trợ'}</span><span className={capabilities.video_generate?'tg-on':'tg-off'}>Video {capabilities.video_generate?'có adapter':'chưa hỗ trợ'}</span><span className={capabilities.reference_upload?'tg-on':'tg-off'}>Tệp tham chiếu {capabilities.reference_upload?'có adapter':'chưa hỗ trợ'}</span></div>}
+      {capabilities&&section!=='docs'&&<div className="tg-capability-bar"><strong>Khả năng tenant:</strong><span className="tg-on">Văn bản {capabilities.text_generate?'có adapter':'chưa hỗ trợ'}</span><span className={capabilities.image_generate?'tg-on':'tg-off'}>Tạo ảnh {capabilities.image_generate?'có adapter':'chưa hỗ trợ'}</span><span className={capabilities.video_generate?'tg-on':'tg-off'}>Video {capabilities.video_generate?'có adapter':'chưa hỗ trợ'}</span><span className={capabilities.voice_generate?'tg-on':'tg-off'}>Voice {capabilities.voice_generate?'có adapter TTS':'chưa hỗ trợ'}</span><span className={capabilities.reference_upload?'tg-on':'tg-off'}>Tệp tham chiếu {capabilities.reference_upload?'có adapter':'chưa hỗ trợ'}</span></div>}
       {section==='overview'&&<div className="tg-two">
         <section className="card tg-span tg-overview-intro"><div><h2>Hệ thống API đa khách hàng</h2><p>Một CLIProxyAPI, một cổng 8317. Khách hàng chỉ truy cập những model đã được cấp và sử dụng API Key của riêng họ.</p></div><a className="btn btn-primary" href="/management/tenants/docs/openapi.yaml" target="_blank" rel="noopener noreferrer">Xem hợp đồng API</a></section>
         <section className="card"><h2>Trạng thái vận hành</h2><div className="tg-overview-grid"><div><small>Đang chạy</small><strong>{jobs.filter(j=>j.status==='running').length}</strong></div><div><small>Chờ xử lý</small><strong>{jobs.filter(j=>j.status==='queued').length}</strong></div><div><small>Chưa rõ kết quả</small><strong>{jobs.filter(j=>['unknown','resuming'].includes(j.status)).length}</strong></div><div><small>Hoàn thành</small><strong>{jobs.filter(j=>j.status==='completed').length}</strong></div></div><p className="tg-hint">Tác vụ chưa rõ kết quả không được gửi POST lại tự động; cần đối soát với upstream trước khi giải phóng quota.</p></section>
@@ -198,7 +198,7 @@ export function App() {
       {section==='users'&&<div className="tg-two">
         <section className="card">
           <h2>Thêm người dùng</h2>
-          <p>Mỗi người được cấp quyền Text / Image / Video riêng.</p>
+          <p>Mỗi người được cấp quyền Text / Image / Video / Voice riêng.</p>
           <form onSubmit={e=>{e.preventDefault();void perform(async()=>{await api('/v0/management/tenants/users','POST',{name,monthly_limit:quota});setName('');},'Đã tạo người dùng');}}>
             <label htmlFor="newName">Tên người dùng</label><input id="newName" className="input" value={name} onChange={e=>setName(e.target.value)} required placeholder="Ví dụ: Công ty A"/>
             <label htmlFor="quota">Quota tháng (credit)</label><input id="quota" className="input" type="number" min="0" step="1" value={quota} onChange={e=>setQuota(Number(e.target.value))}/>
@@ -276,7 +276,7 @@ export function App() {
       </div>}
       {section==='grants'&&<section className="card">
         <h2>Cấp AI riêng cho từng người</h2>
-        <p>Mặc định cả ba nhóm Text / Image / Video đều có mặt, nhưng không ai được quyền dùng model trước khi được cấp.</p>
+        <p>Mặc định cả bốn nhóm Text / Image / Video / Voice đều có mặt, nhưng không ai được quyền dùng model trước khi được cấp.</p>
         <label htmlFor="grantUser">Người dùng</label>
         <select className="input tg-short" id="grantUser" value={userId} onChange={e=>setUserId(e.target.value)}><option value="">Chọn người dùng</option>{users.map(u=><option key={u.id} value={u.id}>{u.name}</option>)}</select>
         {categories.map(cat=><div key={cat.id} className="tg-grant-group"><h3>{cat.label}</h3>

@@ -6,12 +6,12 @@ import { copyToClipboard } from '@/utils/clipboard';
 import { tenantRequest } from './tenantApi';
 import styles from './TenantAccountsPanel.module.scss';
 
-type Kind = 'text' | 'image' | 'video';
+type Kind = 'text' | 'image' | 'video' | 'voice';
 type User = { id: string; name: string; app_name?: string; status: string; monthly_limit: number };
 type Key = { id: string; user_id: string; prefix: string; status: string; monthly_limit: number };
 type Model = { id: string; label: string; kind: Kind; enabled: boolean };
 type Default = { user_id: string; kind: string; route_id: string };
-type Catalog = { id: string; provider: string; image_generation?: boolean; tenant_video_generation?: boolean };
+type Catalog = { id: string; provider: string; image_generation?: boolean; tenant_video_generation?: boolean; tenant_voice_generation?: boolean };
 type Summary = {
   total: number;
   queued: number;
@@ -31,7 +31,7 @@ type Props = {
   openTasks: (userId: string) => void;
   createSignal: number;
 };
-const kinds: Kind[] = ['text', 'image', 'video'];
+const kinds: Kind[] = ['text', 'image', 'video', 'voice'];
 
 export function TenantAccountsPanel({
   users,
@@ -48,8 +48,8 @@ export function TenantAccountsPanel({
   const [appName, setAppName] = useState('');
   const [quota, setQuota] = useState(0);
   const [rpm, setRpm] = useState(60);
-  const [chosen, setChosen] = useState<Record<Kind, string>>({ text: '', image: '', video: '' });
-  const [price, setPrice] = useState<Record<Kind, number>>({ text: 1, image: 1, video: 1 });
+  const [chosen, setChosen] = useState<Record<Kind, string>>({ text: '', image: '', video: '', voice: '' });
+  const [price, setPrice] = useState<Record<Kind, number>>({ text: 1, image: 1, video: 1, voice: 1 });
   const [catalog, setCatalog] = useState<Catalog[]>([]);
   const [catalogError, setCatalogError] = useState('');
   const [catalogLoading, setCatalogLoading] = useState(false);
@@ -160,6 +160,10 @@ export function TenantAccountsPanel({
       setError(t('tenant_ui.video_notice'));
       return;
     }
+    if (chosen.voice && !catalog.some((model) => model.id === chosen.voice && model.tenant_voice_generation)) {
+      setError(t('tenant_ui.voice_notice'));
+      return;
+    }
     if (!selectedModels.length) {
       setError(t('tenant_ui.model_required'));
       return;
@@ -187,7 +191,7 @@ export function TenantAccountsPanel({
       setName('');
       setAppName('');
       setQuota(0);
-      setChosen({ text: '', image: '', video: '' });
+      setChosen({ text: '', image: '', video: '', voice: '' });
       await refresh();
       setSelected(result.user.id);
     } catch (failure) {
@@ -555,7 +559,8 @@ export function TenantAccountsPanel({
                       .filter((model) => {
                         if (kind === 'image') return model.image_generation;
                         if (kind === 'video') return model.tenant_video_generation;
-                        return !model.tenant_video_generation;
+                        if (kind === 'voice') return model.tenant_voice_generation;
+                        return !model.tenant_video_generation && !model.tenant_voice_generation;
                       })
                       .map((model) => (
                         <option key={model.id} value={model.id}>
@@ -577,6 +582,7 @@ export function TenantAccountsPanel({
                   />
                 </label>
                 {kind === 'video' && <small>{t('tenant_ui.video_notice')}</small>}
+                {kind === 'voice' && <small>{t('tenant_ui.voice_notice')}</small>}
                 {kind === 'image' &&
                   !catalogLoading &&
                   !catalog.some((model) => model.image_generation) && (

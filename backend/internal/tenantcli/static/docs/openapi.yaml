@@ -65,6 +65,13 @@ paths:
       security: [{tenantKey: []}]
       responses:
         '501': {description: Tenant video compatibility not yet verified}
+  /v1/audio/speech:
+    post:
+      summary: Legacy speech route (tenant keys use /v1/tenant/.../voice/generate)
+      description: The legacy speech/TTS API remains available to existing CLI credentials. Tenant agw_ keys return 501 on this route to prevent bypassing per-key quotas and billing.
+      security: [{tenantKey: []}]
+      responses:
+        '501': {description: Use tenant-scoped voice generation}
   /v1/tenant/models:
     get:
       summary: List models available to a tenant
@@ -76,11 +83,11 @@ paths:
   /v1/tenant/models/{model}/{kind}/{action}:
     post:
       summary: Submit tenant model job
-      description: Text and image generation are available. Verified image and video adapters accept uploaded reference IDs. Media settings depend on the selected model. Muse Web sends them in the prompt. Unsupported media models return 501 before submission.
+      description: Text and image generation are available. Verified image and video adapters accept uploaded reference IDs. Voice generation supports TTS with verified xAI models only. Send {"input":"Xin chào","voice":"eve","response_format":"mp3","task":"tts"} to /v1/tenant/models/{model}/voice/generate. Poll the job ID and download output from its returned media_id. AI music has no verified provider and remains unavailable. Unsupported media models return 501 before submission.
       security: [{tenantKey: []}]
       parameters:
         - {name: model, in: path, required: true, schema: {type: string}}
-        - {name: kind, in: path, required: true, schema: {type: string, enum: [text, image, video]}}
+        - {name: kind, in: path, required: true, schema: {type: string, enum: [text, image, video, voice]}}
         - {name: action, in: path, required: true, schema: {type: string, enum: [generate, edit]}}
         - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 8, maxLength: 128}}
       requestBody:
