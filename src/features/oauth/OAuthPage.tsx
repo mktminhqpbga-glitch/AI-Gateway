@@ -21,6 +21,7 @@ import {
   type ProviderFlowState,
 } from './hooks/useOAuthFlows';
 import { useVertexImport } from './hooks/useVertexImport';
+import { useMuseVideoConnection } from './hooks/useMuseVideoConnection';
 import {
   isSponsor,
   OAUTH_PROVIDERS,
@@ -51,6 +52,7 @@ export function OAuthPage() {
   const otherMethodsId = useId();
 
   const pluginProviders = usePluginOAuthProviders(apiBase);
+  const museVideoConnected = useMuseVideoConnection(apiBase);
   const providerCards = useMemo<OAuthProviderCard[]>(
     () => [...OAUTH_PROVIDERS, ...pluginProviders],
     [pluginProviders]
@@ -239,6 +241,8 @@ export function OAuthPage() {
             caption={t('muse_video_login.caption')}
             icon={iconMeta}
             index={regularCards.length + tileIndexOffset + 2}
+            status={museVideoConnected ? 'success' : undefined}
+            statusLabel={t('muse_video_login.connected')}
             onOpen={() => setMuseVideoOpen(true)}
           />
         </div>

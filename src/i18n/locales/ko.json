@@ -846,6 +846,7 @@
     "pay_as_you_go_disabled": "비활성화됨"
   },
   "muse_video_login": {
+    "connected": "연결됨",
     "title": "Muse Video 계정 추가",
     "caption": "Muse Web · 로컬 브라우저",
     "checking": "Muse Video 작업자를 확인하는 중…",

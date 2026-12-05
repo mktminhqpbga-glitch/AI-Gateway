@@ -75,6 +75,7 @@ func NewGateway(options GatewayOptions) (*Gateway, error) {
 	if options.MuseVideo {
 		v8.GET("/oauth/muse-video", s.museVideoLogin)
 		v8.POST("/oauth/muse-video", s.museVideoLogin)
+		v8.GET("/credentials/models", s.museVideoCredentialModels)
 		engine.GET("/management/muse", func(c *gin.Context) {
 			c.Redirect(http.StatusTemporaryRedirect, "/management/muse/")
 		})
@@ -106,7 +107,9 @@ func NewGateway(options GatewayOptions) (*Gateway, error) {
 		Rewrite: func(request *httputil.ProxyRequest) {
 			request.SetURL(core.address)
 			request.SetXForwarded()
+			s.prepareMuseCredentialProxy(request)
 		},
+		ModifyResponse: s.completeMuseCredentialProxy,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadGateway)
@@ -146,6 +149,7 @@ func NewGateway(options GatewayOptions) (*Gateway, error) {
 			hasRoutePrefix(requestPath, "/v8/management/tenants") ||
 			hasRoutePrefix(requestPath, "/v0/management/tenants") ||
 			options.MuseVideo && (requestPath == "/v8/management/oauth/muse-video" || hasRoutePrefix(requestPath, "/management/muse")) ||
+			options.MuseVideo && r.Method == http.MethodGet && requestPath == "/v8/management/credentials/models" && strings.TrimSpace(r.URL.Query().Get("name")) == museVideoCredentialName ||
 			options.ConnectionTest && requestPath == "/v8/management/server/connection-test" ||
 			options.OfficialUpdates != nil && (requestPath == officialUpdateAPI || hasRoutePrefix(requestPath, officialUpdatePage)) {
 			engine.ServeHTTP(w, r)

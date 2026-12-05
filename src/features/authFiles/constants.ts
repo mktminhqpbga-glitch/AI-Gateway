@@ -95,6 +95,7 @@ export const AUTH_FILE_ICONS: Record<string, AuthFileIconAsset> = {
   claude: iconClaude,
   codex: iconCodex,
   meta: iconMeta,
+  'muse-web': iconMeta,
   copilot: iconCopilot,
   devin: { light: iconDevin, dark: iconDevinDark },
   gemini: iconGemini,
@@ -167,6 +168,7 @@ export const getTypeLabel = (t: TFunction, type: string): string => {
   const key = `auth_files.filter_${providerKey}`;
   const translated = t(key);
   if (translated !== key) return translated;
+  if (providerKey === 'muse-web') return 'Muse Video';
   if (providerKey === 'iflow') return 'iFlow';
   return type.charAt(0).toUpperCase() + type.slice(1);
 };

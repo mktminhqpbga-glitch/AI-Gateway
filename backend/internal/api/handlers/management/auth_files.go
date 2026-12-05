@@ -3,8 +3,10 @@ package management
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,6 +38,7 @@ type authFilesPagination struct {
 type diskAuthFileCandidate struct {
 	entry os.DirEntry
 	info  os.FileInfo
+	extra *coreauth.Auth
 }
 
 var (
@@ -104,17 +107,22 @@ func parseLastRefreshValue(v any) (time.Time, bool) {
 }
 
 func (h *Handler) ListAuthFiles(c *gin.Context) {
+	h.ListAuthFilesWithRuntime(c, nil)
+}
+
+// ListAuthFilesWithRuntime includes a read-only connection held outside the credential store.
+func (h *Handler) ListAuthFilesWithRuntime(c *gin.Context, external *coreauth.Auth) {
 	if h == nil {
 		c.JSON(500, gin.H{"error": "handler not initialized"})
 		return
 	}
-	pagination, errPagination := parseAuthFilesPagination(c)
+	pagination, errPagination := parseAuthFilesPagination(c.Request.URL.Query())
 	if errPagination != nil {
 		c.JSON(400, gin.H{"error": errPagination.Error()})
 		return
 	}
 	if h.authManager == nil {
-		h.listAuthFilesFromDisk(c, pagination)
+		h.listAuthFilesFromDisk(c, pagination, external)
 		return
 	}
 	nameFilter := strings.TrimSpace(c.Query("name"))
@@ -127,6 +135,11 @@ func (h *Handler) ListAuthFiles(c *gin.Context) {
 		quota.pluginIDs = host.QuotaProviderPluginIDs(c.Request.Context())
 	}
 	auths := h.authManager.List()
+	if external != nil && !slices.ContainsFunc(auths, func(auth *coreauth.Auth) bool {
+		return auth != nil && auth.ID == external.ID
+	}) {
+		auths = append(auths, external)
+	}
 	observedAt := time.Now().UTC()
 	cooldownsKnown := !h.authManager.HomeEnabled()
 	if pagination.enabled {
@@ -176,9 +189,9 @@ func (h *Handler) ListAuthFiles(c *gin.Context) {
 	c.JSON(200, gin.H{"observed_at": observedAt, "files": files})
 }
 
-func parseAuthFilesPagination(c *gin.Context) (authFilesPagination, error) {
-	pageRaw, hasPage := c.GetQuery("page")
-	pageSizeRaw, hasPageSize := c.GetQuery("page_size")
+func parseAuthFilesPagination(query url.Values) (authFilesPagination, error) {
+	pageRaw, hasPage := query.Get("page"), query.Has("page")
+	pageSizeRaw, hasPageSize := query.Get("page_size"), query.Has("page_size")
 	if !hasPage && !hasPageSize {
 		return authFilesPagination{}, nil
 	}
@@ -381,7 +394,7 @@ func (h *Handler) GetAuthFileModels(c *gin.Context) {
 }
 
 // List auth files from disk when the auth manager is unavailable.
-func (h *Handler) listAuthFilesFromDisk(c *gin.Context, pagination authFilesPagination) {
+func (h *Handler) listAuthFilesFromDisk(c *gin.Context, pagination authFilesPagination, external *coreauth.Auth) {
 	observedAt := time.Now().UTC()
 	nameFilter := strings.TrimSpace(c.Query("name"))
 	authIndexFilter := strings.TrimSpace(c.Query("auth_index"))
@@ -390,13 +403,9 @@ func (h *Handler) listAuthFilesFromDisk(c *gin.Context, pagination authFilesPagi
 		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to read auth dir: %v", err)})
 		return
 	}
-	if authIndexFilter != "" {
-		c.JSON(200, authFilesListResponse(observedAt, []gin.H{}, pagination, 0, 0))
-		return
-	}
 	matching := make([]diskAuthFileCandidate, 0, len(entries))
 	for _, e := range entries {
-		if e.IsDir() {
+		if e.IsDir() || authIndexFilter != "" {
 			continue
 		}
 		name := e.Name()
@@ -410,6 +419,12 @@ func (h *Handler) listAuthFilesFromDisk(c *gin.Context, pagination authFilesPagi
 			matching = append(matching, diskAuthFileCandidate{entry: e, info: info})
 		}
 	}
+	if matchesAuthFileLookup(external, nameFilter, authIndexFilter) && isAuthFileListable(external) {
+		matching = append(matching, diskAuthFileCandidate{extra: external})
+		sort.SliceStable(matching, func(i, j int) bool {
+			return strings.ToLower(matching[i].name()) < strings.ToLower(matching[j].name())
+		})
+	}
 	total := len(matching)
 	start, end := 0, total
 	if pagination.enabled {
@@ -417,6 +432,10 @@ func (h *Handler) listAuthFilesFromDisk(c *gin.Context, pagination authFilesPagi
 	}
 	files := make([]gin.H, 0, end-start)
 	for _, candidate := range matching[start:end] {
+		if candidate.extra != nil {
+			files = append(files, runtimeCredentialEntry(candidate.extra))
+			continue
+		}
 		name := candidate.entry.Name()
 		fileData := gin.H{"name": name, "size": candidate.info.Size(), "modtime": candidate.info.ModTime(), "cooldowns": nil}
 
@@ -483,6 +502,13 @@ func (h *Handler) listAuthFilesFromDisk(c *gin.Context, pagination authFilesPagi
 	c.JSON(200, authFilesListResponse(observedAt, files, pagination, total, end))
 }
 
+func (candidate diskAuthFileCandidate) name() string {
+	if candidate.extra != nil {
+		return authFileListName(candidate.extra)
+	}
+	return candidate.entry.Name()
+}
+
 // authFileQuotaContext carries request-scoped quota capability data for auth file entries.
 type authFileQuotaContext struct {
 	// pluginIDs maps normalized provider keys to the quota plugin selected for them.
@@ -495,7 +521,7 @@ type authFileQuotaContext struct {
 func (h *Handler) buildAuthFileEntry(auth *coreauth.Auth, quota authFileQuotaContext) gin.H {
 	authFileEntryMu.Lock()
 	defer authFileEntryMu.Unlock()
-	return h.buildAuthFileEntryLocked(auth, quota)
+	return buildAuthFileEntryLocked(auth, quota)
 }
 
 func isPersistentAuthFailure(auth *coreauth.Auth, now time.Time) bool {
@@ -658,7 +684,7 @@ func reconcileAuthFileCooldownState(auth *coreauth.Auth, now time.Time) (unavail
 	return unavailable, status, statusMessage, nextRetry
 }
 
-func (h *Handler) buildAuthFileEntryLocked(auth *coreauth.Auth, quota authFileQuotaContext) gin.H {
+func buildAuthFileEntryLocked(auth *coreauth.Auth, quota authFileQuotaContext) gin.H {
 	if auth == nil {
 		return nil
 	}

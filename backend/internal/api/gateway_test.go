@@ -187,6 +187,11 @@ func TestGatewayMuseVideoUsesItsOwnWorker(t *testing.T) {
 			_, _ = io.WriteString(w, `{"data":[]}`)
 		} else if r.URL.Path == "/v8/management/server/server-id" && r.Header.Get("Authorization") == "Bearer "+adminKey {
 			_, _ = io.WriteString(w, `{"server_id":"fixture"}`)
+		} else if r.URL.Path == "/v8/management/credentials" && r.Header.Get("Authorization") == "Bearer "+adminKey {
+			if r.URL.Query().Has("page") || r.URL.Query().Has("page_size") {
+				t.Error("core list must be fetched before Gateway pagination")
+			}
+			_, _ = io.WriteString(w, `{"files":[{"name":"codex.json","provider":"codex"}],"observed_at":"2026-01-01T00:00:00Z"}`)
 		} else {
 			t.Errorf("unexpected call to official core %s", r.URL.Path)
 			w.WriteHeader(http.StatusForbidden)
@@ -213,6 +218,12 @@ func TestGatewayMuseVideoUsesItsOwnWorker(t *testing.T) {
 	rec = gatewayRequest(gateway, http.MethodGet, "/v8/management/oauth/muse-video", adminKey, "", false)
 	if rec.Code != http.StatusOK || ojson.GetBytesNoCopy(rec.Body.Bytes(), "state").String() != "ready" {
 		t.Fatalf("Muse session did not come from the worker: %d %s", rec.Code, rec.Body)
+	}
+	rec = gatewayRequest(gateway, http.MethodGet, "/v8/management/credentials?page=2&page_size=1", adminKey, "", false)
+	if rec.Code != http.StatusOK || ojson.GetBytesNoCopy(rec.Body.Bytes(), "total").Int() != 2 ||
+		ojson.GetBytesNoCopy(rec.Body.Bytes(), "files.0.provider").String() != museVideoProvider ||
+		strings.Contains(rec.Body.String(), token) {
+		t.Fatalf("Gateway did not merge the Muse connection before pagination: %d %s", rec.Code, rec.Body)
 	}
 	accountBody := `{"name":"Muse test","monthly_limit":20,"requests_per_minute":60,"models":[{"kind":"video","upstream_model":"muse-web-video","price_credits":1}]}`
 	rec = gatewayRequest(gateway, http.MethodPost, "/v8/management/tenants/accounts", adminKey, accountBody, false)

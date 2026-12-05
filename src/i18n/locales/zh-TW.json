@@ -844,6 +844,7 @@
     "pay_as_you_go_disabled": "未啟用"
   },
   "muse_video_login": {
+    "connected": "已連線",
     "title": "新增 Muse Video 帳號",
     "caption": "Muse Web · 本機瀏覽器",
     "checking": "正在檢查 Muse Video 服務…",

@@ -846,6 +846,7 @@
     "pay_as_you_go_disabled": "Devre Dışı"
   },
   "muse_video_login": {
+    "connected": "Bağlandı",
     "title": "Muse Video hesabı ekle",
     "caption": "Muse Web · Yerel tarayıcı",
     "checking": "Muse Video hizmeti denetleniyor…",

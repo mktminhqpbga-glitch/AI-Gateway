@@ -34,6 +34,10 @@ func TestMuseVideoPluginTenantRoute(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		if r.URL.Path == "/login" {
+			_, _ = fmt.Fprint(w, `{"state":"ready"}`)
+			return
+		}
 		path := strings.TrimPrefix(r.URL.Path, "/jobs/")
 		id, action, _ := strings.Cut(path, "/")
 		if !museVideoJobID.MatchString(id) {
@@ -166,6 +170,82 @@ func TestMuseVideoPluginTenantRoute(t *testing.T) {
 		return
 	}
 	t.Fatal("Muse job did not complete")
+}
+
+func TestMuseVideoCredentialsFollowVerifiedSession(t *testing.T) {
+	const token = "fixture-muse-credential-token"
+	var ready atomic.Bool
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token || r.Method != http.MethodGet || r.URL.Path != "/login" {
+			t.Errorf("unexpected request to worker: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if ready.Load() {
+			_, _ = fmt.Fprint(w, `{"state":"ready","token":"sensitive-fixture","desktop_available":true}`)
+		} else {
+			_, _ = fmt.Fprint(w, `{"state":"needs_login"}`)
+		}
+	}))
+	defer worker.Close()
+	t.Setenv("MUSE_VIDEO_PLUGIN_URL", worker.URL)
+	t.Setenv("MUSE_VIDEO_PLUGIN_TOKEN", token)
+	t.Setenv("MANAGEMENT_PASSWORD", "local-test")
+	server := newTestServer(t)
+	t.Cleanup(server.tenantAPI.Stop)
+	get := func(path, key string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.RemoteAddr = "127.0.0.1:9000"
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		rec := httptest.NewRecorder()
+		server.engine.ServeHTTP(rec, req)
+		return rec
+	}
+	const list = "/v8/management/credentials?name=" + museVideoCredentialName + "&page=1&page_size=1"
+	var response struct {
+		Files []struct {
+			ID          string `json:"id"`
+			Index       string `json:"auth_index"`
+			Provider    string `json:"provider"`
+			Status      string `json:"status"`
+			RuntimeOnly bool   `json:"runtime_only"`
+		} `json:"files"`
+		Total int `json:"total"`
+	}
+	rec := get(list, "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected management authentication, got %d", rec.Code)
+	}
+	rec = get(list, "local-test")
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &response) != nil || response.Total != 0 {
+		t.Fatalf("unverified profile was listed: %d %s", rec.Code, rec.Body)
+	}
+
+	ready.Store(true)
+	rec = get(list, "local-test")
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &response) != nil || response.Total != 1 || len(response.Files) != 1 {
+		t.Fatalf("verified profile was not listed: %d %s", rec.Code, rec.Body)
+	}
+	credential := response.Files[0]
+	if credential.ID != museVideoCredentialName || credential.Index == "" || credential.Provider != museVideoProvider ||
+		credential.Status != "active" || !credential.RuntimeOnly ||
+		strings.Contains(rec.Body.String(), "sensitive-fixture") || strings.Contains(rec.Body.String(), token) {
+		t.Fatalf("invalid credential metadata: %s", rec.Body)
+	}
+	models := "/v8/management/credentials/models?name=" + museVideoCredentialName
+	if rec = get(models, "local-test"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"type":"video"`) {
+		t.Fatalf("Muse Video model was not exposed: %d %s", rec.Code, rec.Body)
+	}
+	ready.Store(false)
+	if rec = get(list, "local-test"); rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &response) != nil || response.Total != 0 {
+		t.Fatalf("expired session was still listed: %d %s", rec.Code, rec.Body)
+	}
+	if rec = get(models, "local-test"); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), museVideoModel) {
+		t.Fatalf("expired session still has available models: %d %s", rec.Code, rec.Body)
+	}
 }
 
 func TestMuseVideoPluginConfigurationRejectsRemoteDestinations(t *testing.T) {

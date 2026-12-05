@@ -32,6 +32,8 @@ After signing in, select **muse-web-video** in **Khách hàng & API** and use **
 
 ## Behavior
 
+Once the worker verifies the browser session, Muse Video appears as a read-only connection in **File xác thực** and in `GET /v8/management/credentials`. Its model is available through the tenant video route while the worker reports the session ready. The browser profile stays with the worker.
+
 The worker accepts text-to-video and up to seven PNG, JPEG or WebP reference images per request, with a combined limit of 20 MB. Upload images using `POST /v1/tenant/media` with the customer key. Pass the resulting IDs in the order you want, for example `"references": ["<first-media-id>", "<second-media-id>"]`. The worker waits for each image to appear in the composer before uploading the next one. In the prompt, `[image1]` is the first attachment, `[image2]` is the second, and so on. If the prompt does not say otherwise, the worker asks Muse to use the first image as the opening frame. Duration, ratio and resolution are included in the prompt as preferences. Muse controls the delivered dimensions and duration. The worker saves the new MP4 in its state directory and AI-Gateway copies it into its scoped media store. The worker state contains prompts, uploaded references and output files, so use a private directory and apply your local retention policy.
 
 The worker binds to `127.0.0.1` and accepts one browser job at a time. A duplicate ID with the same prompt retrieves the existing job. The worker records submission before clicking Send. If Chromium is interrupted after that point and the MP4 is unavailable, the job is marked unknown for review, with any automatic resubmission disabled.

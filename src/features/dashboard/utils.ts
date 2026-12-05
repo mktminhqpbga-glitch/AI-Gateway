@@ -7,6 +7,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   claude: 'Claude',
   devin: 'Devin',
   meta: 'Muse (Meta)',
+  'muse-web': 'Muse Video',
   copilot: 'GitHub Copilot',
   xai: 'xAI',
   vertex: 'Vertex AI',

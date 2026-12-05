@@ -844,6 +844,7 @@
     "pay_as_you_go_disabled": "未启用"
   },
   "muse_video_login": {
+    "connected": "已连接",
     "title": "添加 Muse Video 账号",
     "caption": "Muse Web · 本地浏览器",
     "checking": "正在检查 Muse Video 服务…",

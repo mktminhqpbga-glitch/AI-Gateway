@@ -846,6 +846,7 @@
     "pay_as_you_go_disabled": "Disabled"
   },
   "muse_video_login": {
+    "connected": "Connected",
     "title": "Add Muse Video account",
     "caption": "Muse Web · Local browser",
     "checking": "Checking the Muse Video worker…",

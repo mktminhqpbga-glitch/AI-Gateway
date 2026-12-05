@@ -850,6 +850,7 @@
     "pay_as_you_go_disabled": "Отключено"
   },
   "muse_video_login": {
+    "connected": "Подключено",
     "title": "Добавить аккаунт Muse Video",
     "caption": "Muse Web · Локальный браузер",
     "checking": "Проверяется служба Muse Video…",

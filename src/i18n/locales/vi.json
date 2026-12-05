@@ -791,6 +791,7 @@
     "prepaid": "Trả trước"
   },
   "muse_video_login": {
+    "connected": "Đã kết nối",
     "title": "Thêm tài khoản Muse Video",
     "caption": "Muse Web · Trình duyệt cục bộ",
     "checking": "Đang kiểm tra worker Muse Video…",

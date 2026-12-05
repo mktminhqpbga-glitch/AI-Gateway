@@ -166,7 +166,7 @@ func (s *Server) setupTenantClientRoutes() error {
 	a := tenantcli.NewAPI(store, executor)
 	a.MediaEnabled = func(m tenantcli.Model, action string) bool {
 		if m.Provider == museVideoProvider && m.UpstreamModel == museVideoModel {
-			return m.Kind == "video" && action == "generate" && m.PricingUnit == "request" && s.tenantMuseVideoPlugin() != nil
+			return m.Kind == "video" && action == "generate" && m.PricingUnit == "request" && museVideoReady(context.Background(), s.tenantMuseVideoPlugin())
 		}
 		if m.Kind == "video" {
 			return action == "generate" && s.tenantVideoRouteAvailable(context.Background(), m.Provider, m.UpstreamModel)
@@ -380,7 +380,7 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 				"video_generation":        openai.SupportsVideoGeneration(id) || provider == "vertex" && tenantcli.IsVertexVeoModel(id),
 				"tenant_video_generation": s.tenantVideoRouteAvailable(c.Request.Context(), provider, id)})
 		}
-		if s.tenantMuseVideoPlugin() != nil {
+		if museVideoReady(c.Request.Context(), s.tenantMuseVideoPlugin()) {
 			items = append(items, gin.H{"id": museVideoModel, "provider": museVideoProvider,
 				"video_generation": false, "tenant_video_generation": true})
 		}

@@ -90,7 +90,8 @@ export function AuthFileCard(props: AuthFileCardProps) {
   const isRuntimeOnly = isRuntimeOnlyAuthFile(file);
   const providerKey = normalizeProviderKey(String(file.type ?? file.provider ?? 'unknown'));
   const isAistudio = providerKey === 'aistudio';
-  const showModelsButton = !isRuntimeOnly || isAistudio;
+  const isMuseVideo = isRuntimeOnly && providerKey === 'muse-web';
+  const showModelsButton = !isRuntimeOnly || isAistudio || isMuseVideo;
   const showManualRefreshButton = !isRuntimeOnly && supportsAuthFileManualRefresh(providerKey);
   const isManualRefreshing = manualRefreshing[getAuthFileRefreshKey(file)] === true;
   const typeLabel = getTypeLabel(t, providerKey);
@@ -166,7 +167,13 @@ export function AuthFileCard(props: AuthFileCardProps) {
           </span>
         </h3>
         {isRuntimeOnly && (
-          <span className={styles.runtimeLabel}>{t('auth_files.type_virtual')}</span>
+          <span className={styles.runtimeLabel}>
+            {t(
+              isMuseVideo && file.status === 'active'
+                ? 'muse_video_login.connected'
+                : 'auth_files.type_virtual'
+            )}
+          </span>
         )}
       </header>
 
