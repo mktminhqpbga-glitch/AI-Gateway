@@ -1,5 +1,9 @@
 {
   "agent": {
+    "modelSettings": "모델 설정",
+    "startConversation": "대화 시작하기",
+    "compose": "메시지를 입력하세요…",
+    "taskDetails": "작업 세부 정보",
     "description": "Coordinate connected models in one conversation. Rooms last while this page is open.",
     "key": "Customer API key from Customers & API",
     "connect": "Load models",

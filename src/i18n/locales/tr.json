@@ -1,5 +1,9 @@
 {
   "agent": {
+    "modelSettings": "Model ayarları",
+    "startConversation": "Sohbeti başlatın",
+    "compose": "Mesaj yazın…",
+    "taskDetails": "Görev ayrıntıları",
     "description": "Coordinate connected models in one conversation. Rooms last while this page is open.",
     "key": "Customer API key from Customers & API",
     "connect": "Load models",
