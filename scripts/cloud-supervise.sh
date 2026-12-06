@@ -42,7 +42,7 @@ if ! command -v bun >/dev/null 2>&1; then
   echo 'Bun is required for building AI-Gateway. Install it or set BUN_INSTALL.' >&2
   exit 2
 fi
-export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}" GOMODCACHE="$tools_dir/go-mod" GOCACHE="$tools_dir/go-cache" GOPATH="$tools_dir/go-work"
+export GOTOOLCHAIN=local GOMODCACHE="$tools_dir/go-mod" GOCACHE="$tools_dir/go-cache" GOPATH="$tools_dir/go-work"
 export BUN_INSTALL_CACHE_DIR="$tools_dir/bun-cache" XDG_CONFIG_HOME="$tools_dir/bun-config"
 export AI_GATEWAY_UPDATE_DIR="$runtime/update"
 if [[ -z "${MANAGEMENT_PASSWORD:-}" && -s "$runtime/management-key.txt" ]]; then
@@ -101,7 +101,7 @@ start_child() {
   for ((attempt=0; attempt<40; attempt++)); do
     kill -0 "$child" 2>/dev/null || return 1
     if curl -fsS --max-time 1 "$base_url/healthz" >/dev/null 2>&1 &&
-      curl -fsS --max-time 2 "$base_url/management.html" | cmp -s "$html" -; then
+      MANAGEMENT_STATIC_PATH="$managed_html" curl -fsS --max-time 2 "$base_url/management.html" | cmp -s "$html" -; then
       return 0
     fi
     sleep 0.25
@@ -167,19 +167,71 @@ refresh_latest() {
   publish
 }
 
+go_version_at_least() {
+  python3 - "$1" "$2" <<'PY'
+import re
+import sys
+
+def version(value):
+    match = re.fullmatch(r"(?:go)?(\d+(?:\.\d+){1,2})", value)
+    if not match:
+        return None
+    parts = [int(part) for part in match.group(1).split(".")]
+    return tuple((parts + [0, 0, 0])[:3])
+
+installed = version(sys.argv[1])
+required = version(sys.argv[2])
+sys.exit(0 if installed is not None and required is not None and installed >= required else 1)
+PY
+}
+
 build_candidate() {
-  local target=$1 build_date go_binary
+  local target=$1 required_go go_command= candidate_go candidate_version installed_go build_date
   git -C "$repo" archive "$target" | tar -xf - -C "$stage" || return 1
-  if [[ -f "$stage/scripts/install-go.py" ]]; then
-    go_binary=$(python3 "$stage/scripts/install-go.py" "$stage/backend/go.mod" "$tools_dir") || return 1
-  else
-    go_binary=$(command -v go) || { echo 'This source revision requires Go on PATH.' >&2; return 1; }
+
+  required_go=$(awk '$1 == "go" && $2 ~ /^[0-9]+\.[0-9]+(\.[0-9]+)?$/ { print $2; exit }' "$stage/backend/go.mod") || return 1
+  if [[ -n "$required_go" ]]; then
+    for candidate_go in "$tools_dir/go$required_go/bin/go" "$tools_dir/go-$required_go/go/bin/go"; do
+      if [[ -x "$candidate_go" ]]; then
+        go_command=$candidate_go
+        break
+      fi
+    done
   fi
-  printf 'Building with %s\n' "$go_binary"
+
+  # A newer locally installed Go patch release can build a module with an older go directive.
+  if [[ -z "$go_command" && -n "$required_go" ]]; then
+    for candidate_go in "$tools_dir"/go-*/go/bin/go "$tools_dir"/go*/bin/go; do
+      [[ -x "$candidate_go" ]] || continue
+      candidate_version=$(cd "$stage/backend" && "$candidate_go" env GOVERSION) || continue
+      if go_version_at_least "$candidate_version" "$required_go"; then
+        go_command=$candidate_go
+        break
+      fi
+    done
+  fi
+
+  if [[ -z "$go_command" ]]; then
+    go_command=$(command -v go) || {
+      printf 'Go toolchain %s is required to build %s, but no Go executable is available.\n' \
+        "${required_go:-from backend/go.mod}" "$target" >&2
+      return 1
+    }
+  fi
+  if ! installed_go=$(cd "$stage/backend" && "$go_command" env GOVERSION) ||
+    [[ "$installed_go" != go[0-9]* ]] ||
+    { [[ -n "$required_go" ]] && ! go_version_at_least "$installed_go" "$required_go"; }; then
+    printf 'Go toolchain %s is required to build %s. Could not use %s (%s).\n' \
+      "${required_go:-from backend/go.mod}" "$target" "$go_command" "${installed_go:-unavailable}" >&2
+    return 1
+  fi
+
+  printf 'Building frontend for %s.\n' "$target"
   (cd "$stage" && bun install --frozen-lockfile && VERSION="$target" bun run build) || return 1
   build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ) || return 1
+  printf 'Building backend with %s.\n' "$installed_go"
   (cd "$stage/backend" &&
-    GOPROXY='https://proxy.golang.org|direct' "$go_binary" build -buildvcs=false -mod=readonly -p 4 \
+    GOPROXY='https://proxy.golang.org|direct' "$go_command" build -buildvcs=false -mod=readonly -p 4 \
       -ldflags "-X main.Version=$branch-${target:0:7} -X main.Commit=$target -X main.BuildDate=$build_date" \
       -o "$stage/cli-proxy-api" ./cmd/server)
 }

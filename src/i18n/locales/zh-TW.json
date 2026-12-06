@@ -1,5 +1,9 @@
 {
   "agent": {
+    "modelSettings": "模型設定",
+    "startConversation": "開始對話",
+    "compose": "輸入訊息…",
+    "taskDetails": "工作詳情",
     "description": "Coordinate connected models in one conversation. Rooms last while this page is open.",
     "key": "Customer API key from Customers & API",
     "connect": "Load models",

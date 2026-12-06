@@ -1,5 +1,9 @@
 {
   "agent": {
+    "modelSettings": "Cài đặt model",
+    "startConversation": "Bắt đầu trò chuyện",
+    "compose": "Nhập tin nhắn…",
+    "taskDetails": "Chi tiết tác vụ",
     "description": "Điều phối các model trong cùng cuộc trò chuyện. Phòng được giữ khi trang này còn mở.",
     "key": "Khóa API khách hàng từ mục Khách hàng & API",
     "connect": "Tải model",
