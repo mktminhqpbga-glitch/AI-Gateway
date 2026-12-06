@@ -845,21 +845,43 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 func (s *Store) Claim() (*Job, error) {
 	var result *Job
 	e := s.db.Update(func(tx *bolt.Tx) error {
-		jobs, e := list[Job](tx, "jobs")
-		if e != nil {
-			return e
+		type candidate struct {
+			raw       []byte
+			createdAt string
 		}
-		sort.Slice(jobs, func(i, j int) bool { return jobs[i].CreatedAt < jobs[j].CreatedAt })
+		var candidates []candidate
 		active := map[string]int{}
-		for _, j := range jobs {
-			if j.Status == "running" {
-				active[j.PoolID]++
+		// Parse only scheduling fields while scanning. The values are borrowed
+		// from Bolt for this transaction and decoded in full only when considered.
+		err := tx.Bucket([]byte("jobs")).ForEach(func(_, raw []byte) error {
+			var job struct {
+				PoolID         string `json:"pool_id"`
+				Status         string `json:"status"`
+				Kind           string `json:"type"`
+				UpstreamJobID  string `json:"upstream_job_id"`
+				UpstreamAuthID string `json:"upstream_auth_id"`
+				CreatedAt      string `json:"created_at"`
 			}
-		}
-		for _, j := range jobs {
+			if err := json.UnmarshalNoCopy(raw, &job); err != nil {
+				return err
+			}
+			if job.Status == "running" {
+				active[job.PoolID]++
+			}
 			// Only video receipts with a saved credential can be resumed by GET.
-			if j.Status != "queued" && (j.Status != "resuming" || j.Kind != "video" || j.UpstreamJobID == "" || j.UpstreamAuthID == "") {
-				continue
+			if job.Status == "queued" || (job.Status == "resuming" && job.Kind == "video" && job.UpstreamJobID != "" && job.UpstreamAuthID != "") {
+				candidates = append(candidates, candidate{raw: raw, createdAt: job.CreatedAt})
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].createdAt < candidates[j].createdAt })
+		for _, candidate := range candidates {
+			var j Job
+			if err := json.Unmarshal(candidate.raw, &j); err != nil {
+				return err
 			}
 			u, e := load[User](tx, "users", []byte(j.UserID))
 			if e != nil || u.Status != "active" {

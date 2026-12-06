@@ -35,6 +35,16 @@ export function applyLogPage(
 ): LogBuffer {
   const append = Boolean(requestedCursor) && !response.cursorReset;
   const incoming = response.lines;
+  if (
+    append &&
+    incoming.length === 0 &&
+    (current.buffer.length <= 1 ||
+      (current.buffer.length <= maxLines && current.textUnits <= maxTextUnits))
+  ) {
+    return response.nextCursor === current.cursor
+      ? current
+      : { ...current, cursor: response.nextCursor };
+  }
   const buffer = append ? [...current.buffer, ...incoming] : [...incoming];
   let textUnits =
     (append ? current.textUnits : 0) + incoming.reduce((n, line) => n + line.length + 1, 0);

@@ -63,6 +63,12 @@ export function parsePlan(content: string, allowed: readonly Worker[]): Step[] {
   return steps;
 }
 
+export function extractReviewedScript(review: string): string | undefined {
+  const marker = /^[ \t]*<<<SCRIPT>>>[ \t]*\r?$/m.exec(review);
+  if (!marker) return undefined;
+  return review.slice(marker.index + marker[0].length).trim() || undefined;
+}
+
 export async function runPlan(
   steps: Step[],
   signal: AbortSignal,

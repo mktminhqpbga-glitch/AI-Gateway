@@ -3,12 +3,14 @@ package tenantcli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	bolt "go.etcd.io/bbolt"
 )
 
 func openTest(t *testing.T) *Store {
@@ -19,6 +21,34 @@ func openTest(t *testing.T) *Store {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	return s
+}
+
+func BenchmarkClaimWithCompletedHistory(b *testing.B) {
+	s, err := Open(filepath.Join(b.TempDir(), "tenant.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = s.Close() })
+	result := append(append([]byte(`{"text":"`), bytes.Repeat([]byte("a"), 64<<10)...), '"', '}')
+	if err = s.db.Update(func(tx *bolt.Tx) error {
+		for i := range 200 {
+			id := fmt.Sprintf("job-%04d", i)
+			job := Job{ID: id, Status: "completed", CreatedAt: timestamp(), Output: result}
+			if err := save(tx, "jobs", []byte(id), job); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if job, err := s.Claim(); err != nil || job != nil {
+			b.Fatalf("claiming from completed history: job=%v, err=%v", job, err)
+		}
+	}
 }
 func seedTest(t *testing.T, s *Store) (User, *Identity, string) {
 	t.Helper()
