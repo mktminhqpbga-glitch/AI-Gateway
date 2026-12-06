@@ -37,7 +37,11 @@ if [[ ! "$port" =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
   exit 2
 fi
 base_url="http://127.0.0.1:$port"
-export PATH="$tools_dir/bin:$PATH"
+export PATH="$tools_dir/bin:${BUN_INSTALL:-$HOME/.bun}/bin:$PATH"
+if ! command -v bun >/dev/null 2>&1; then
+  echo 'Bun is required for building AI-Gateway. Install it or set BUN_INSTALL.' >&2
+  exit 2
+fi
 export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}" GOMODCACHE="$tools_dir/go-mod" GOCACHE="$tools_dir/go-cache" GOPATH="$tools_dir/go-work"
 export BUN_INSTALL_CACHE_DIR="$tools_dir/bun-cache" XDG_CONFIG_HOME="$tools_dir/bun-config"
 export AI_GATEWAY_UPDATE_DIR="$runtime/update"
@@ -143,6 +147,13 @@ refresh_latest() {
   if ! target=$(remote_tip) || ! fetch_target "$target"; then
     state=blocked
     reason=source_unavailable
+  elif git -C "$repo" merge-base --is-ancestor "$target" "$current"; then
+    # A locally deployed commit may be newer than the remote branch.
+    latest=$current
+    if [[ "$state" == blocked ]]; then
+      state=idle
+      reason=
+    fi
   elif ! git -C "$repo" merge-base --is-ancestor "$current" "$target"; then
     state=blocked
     reason=non_fast_forward

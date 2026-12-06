@@ -9,8 +9,8 @@
     "build": "tsc && vite build",
     "build:tenant": "vite build --config backend/internal/tenantcli/web/vite.config.ts",
     "preview": "vite preview",
-    "test": "bun test",
-    "lint": "eslint . --ext ts,tsx --report-unused-disable-directives",
+    "test": "bun test tests/*.test.ts",
+    "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --ignore-pattern 'runtime/**'",
     "verify": "bun run test && bun run lint && bun run build",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,scss}\"",
     "type-check": "tsc --noEmit"
