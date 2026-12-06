@@ -13,15 +13,21 @@ export type LogEntry = ParsedLogLine & { id: number };
 /** Cache only the current buffer. Repeated text remains separate records. */
 export function createLogParserCache() {
   let cache = new Map<number, LogEntry>();
+  let previous: Pick<LogBuffer, 'buffer' | 'bufferStart'> | undefined;
+  let entries: LogEntry[] = [];
   return (buffer: LogBuffer): LogEntry[] => {
+    if (previous?.buffer === buffer.buffer && previous.bufferStart === buffer.bufferStart) {
+      return entries;
+    }
     const next = new Map<number, LogEntry>();
-    const entries = buffer.buffer.map((raw, index) => {
+    entries = buffer.buffer.map((raw, index) => {
       const id = buffer.bufferStart + index;
-      const previous = cache.get(id);
-      const entry = previous?.raw === raw ? previous : { ...parseLogLine(raw), id };
+      const cached = cache.get(id);
+      const entry = cached?.raw === raw ? cached : { ...parseLogLine(raw), id };
       next.set(id, entry);
       return entry;
     });
+    previous = buffer;
     cache = next;
     return entries;
   };

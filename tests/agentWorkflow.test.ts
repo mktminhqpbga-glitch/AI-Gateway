@@ -1,7 +1,16 @@
 import { describe, expect, test } from 'bun:test';
-import { parsePlan, runPlan, videoSteps } from '../src/features/agent/workflow';
+import { extractReviewedScript, parsePlan, runPlan, videoSteps } from '../src/features/agent/workflow';
 
 describe('AI Agent workflow', () => {
+  test('only offers written scripts for approval when the review contains the script marker', () => {
+    expect(extractReviewedScript('The draft needs a stronger opening.')).toBeUndefined();
+    expect(extractReviewedScript('Put <<<SCRIPT>>> before the rewrite.')).toBeUndefined();
+    expect(extractReviewedScript('The draft is ready.\n<<<SCRIPT>>>\n ')).toBeUndefined();
+    expect(extractReviewedScript('A short review.\r\n<<<SCRIPT>>>\r\nScene 1.\r\nScene 2.')).toBe(
+      'Scene 1.\r\nScene 2.'
+    );
+  });
+
   test('rejects forward dependencies and unconfigured agents', () => {
     expect(() => parsePlan('[{"agent":"GPT","task":"Draft","after":[1]}]', ['GPT'])).toThrow();
     expect(() => parsePlan('[{"agent":"Claude","task":"Draft","after":[]}]', ['GPT'])).toThrow();

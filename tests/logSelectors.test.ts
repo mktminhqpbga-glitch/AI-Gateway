@@ -49,6 +49,14 @@ describe('log selectors use the whole retained buffer', () => {
     expect(next[1]).not.toBe(first[0]);
     expect(next.map((entry) => entry.id)).toEqual([0, 1]);
   });
+  test('reuses the parsed entries when only the cursor advances', () => {
+    const parse = createLogParserCache();
+    const state = applyLogPage(emptyLogBuffer(), { lines: ['same'], nextCursor: 'a' });
+    const entries = parse(state);
+    const advanced = applyLogPage(state, { lines: [], nextCursor: 'b' }, 'a');
+    expect(advanced.cursor).toBe('b');
+    expect(parse(advanced)).toBe(entries);
+  });
   test('ordinary UUID search remains literal instead of matching short IDs', () => {
     const entries = createLogParserCache()(
       applyLogPage(emptyLogBuffer(), { lines: [access('/v1/responses')] })

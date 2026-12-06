@@ -3,7 +3,15 @@ import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '@/stores';
 import { resolveTenantOrigin } from '@/features/tenant/tenantApi';
 import { createAgentClient, readVideo, type AgentModel } from './agentApi';
-import { parsePlan, runPlan, videoSteps, WORKERS, type Step, type Worker } from './workflow';
+import {
+  extractReviewedScript,
+  parsePlan,
+  runPlan,
+  videoSteps,
+  WORKERS,
+  type Step,
+  type Worker,
+} from './workflow';
 import styles from './AgentPage.module.scss';
 
 type Entry = {
@@ -337,8 +345,9 @@ function AgentRooms({ origin }: { origin: string }) {
         })
       );
       const review = results[2];
-      const script = review?.split('<<<SCRIPT>>>').pop()?.trim();
-      if (production && script && !signal.aborted) {
+      if (production && review !== undefined && !signal.aborted) {
+        const script = extractReviewedScript(review);
+        if (!script) throw new Error(t('agent.noOutput'));
         setApprovals((items) => ({
           ...items,
           [roomId]: { script, model: selection.video!, references },

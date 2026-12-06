@@ -15,6 +15,19 @@ describe('cursor log buffer', () => {
     expect(second.bufferStart).toBe(0);
     expect(second.nextId).toBe(2);
   });
+  test('idle polls preserve the buffer for the log parser and filters', () => {
+    const state = applyLogPage(emptyLogBuffer(), { lines: ['A', 'B'], nextCursor: 'one' });
+    expect(applyLogPage(state, { lines: [], nextCursor: 'one' }, 'one')).toBe(state);
+
+    const advanced = applyLogPage(state, { lines: [], nextCursor: 'two' }, 'one');
+    expect(advanced.cursor).toBe('two');
+    expect(advanced.buffer).toBe(state.buffer);
+    expect(advanced.nextId).toBe(state.nextId);
+
+    const reset = applyLogPage(state, { lines: [], nextCursor: 'one', cursorReset: true }, 'one');
+    expect(reset.buffer).toEqual([]);
+    expect(reset.nextId).toBe(state.nextId);
+  });
   test('reset replaces history and advances identity', () => {
     const first = applyLogPage(emptyLogBuffer(), { lines: ['old'], nextCursor: 'one' });
     const reset = applyLogPage(
