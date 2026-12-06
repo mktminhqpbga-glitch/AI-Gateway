@@ -12,7 +12,7 @@ tools_dir=$(realpath "$2")
 runtime=$(realpath "$3")
 config=$(realpath "$4")
 origin=https://github.com/mktminhqpbga-glitch/AI-Gateway.git
-export PATH="$tools_dir/bin:$tools_dir/go-1.26.10/go/bin:$PATH"
+export PATH="$tools_dir/bin:$PATH"
 export GOTOOLCHAIN=local GOMODCACHE="$tools_dir/go-mod" GOCACHE="$tools_dir/go-cache" GOPATH="$tools_dir/go-work"
 export BUN_INSTALL_CACHE_DIR="$tools_dir/bun-cache" XDG_CONFIG_HOME="$tools_dir/bun-config"
 export AI_GATEWAY_UPDATE_DIR="$runtime/update"
@@ -71,14 +71,41 @@ start_child() {
 }
 
 build_candidate() {
-  local target=$1
+  local target=$1 required_go go_command=go candidate_go installed_go build_date
   git -C "$repo" fetch --no-tags "$origin" refs/heads/main || return 1
-  [[ "$(git -C "$repo" rev-parse FETCH_HEAD)" == "$target" ]] || return 1
-  git -C "$repo" merge-base --is-ancestor "$current" "$target" || return 1
+  if [[ "$(git -C "$repo" rev-parse FETCH_HEAD)" != "$target" ]]; then
+    echo 'The main branch advanced after the update check. Check for updates again.' >&2
+    return 1
+  fi
+  if ! git -C "$repo" merge-base --is-ancestor "$current" "$target"; then
+    echo 'The requested commit could not be verified as a descendant of the running commit.' >&2
+    return 1
+  fi
   git -C "$repo" archive "$target" | tar -xf - -C "$stage" || return 1
+
+  required_go=$(awk '$1 == "go" && $2 ~ /^[0-9]+\.[0-9]+(\.[0-9]+)?$/ { print $2; exit }' "$stage/backend/go.mod") || return 1
+  if [[ -n "$required_go" ]]; then
+    for candidate_go in "$tools_dir/go$required_go/bin/go" "$tools_dir/go-$required_go/go/bin/go"; do
+      if [[ -x "$candidate_go" ]]; then
+        go_command=$candidate_go
+        break
+      fi
+    done
+  fi
+  if ! installed_go=$(cd "$stage/backend" && "$go_command" env GOVERSION) || [[ "$installed_go" != go[0-9]* ]]; then
+    printf 'Go toolchain %s is required to build %s. Could not use %s.\n' "${required_go:-from backend/go.mod}" "$target" "$go_command" >&2
+    return 1
+  fi
+
+  printf 'Building frontend for %s.\n' "$target"
   (cd "$stage" && bun install --frozen-lockfile && VERSION="$target" bun run build) || return 1
+  build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ) || return 1
+  printf 'Building backend with %s.\n' "$installed_go"
+  # The candidate is a Git archive. Stamp the verified commit without inspecting a parent checkout.
   (cd "$stage/backend" &&
-    GOPROXY='https://proxy.golang.org|direct' go build -mod=readonly -p 4 -ldflags "-X main.Version=$target -X main.Commit=$target" -o "$stage/cli-proxy-api" ./cmd/server)
+    GOPROXY='https://proxy.golang.org|direct' "$go_command" build -buildvcs=false -mod=readonly -p 4 \
+      -ldflags "-X main.Version=$target -X main.Commit=$target -X main.BuildDate=$build_date" \
+      -o "$stage/cli-proxy-api" ./cmd/server)
 }
 
 publish
