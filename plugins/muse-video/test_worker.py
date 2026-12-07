@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import os
@@ -7,13 +8,13 @@ import tempfile
 import sqlite3
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
-from playwright.sync_api import sync_playwright
+from playwright.async_api import async_playwright
 
-from browser import SESSION_URL, SITE, THREAD_SITE, MuseSessionError, create_video, launch, verify_session
+from browser import SESSION_URL, SITE, THREAD_SITE, MuseJobBrowser, MuseSessionError, create_video, launch, verify_session
 from browser_proxy import HTTPProxyRelay
 from worker import BrowserLogin, Jobs, ThreadingHTTPServer, load_browser_proxy, local_plugin_token, open_worker_listener, worker_http_handler
 
@@ -95,14 +96,14 @@ class WorkerTests(unittest.TestCase):
                     urlopen(Request(url, b'{"prompt":"cat"}', headers=headers), timeout=2)
                 self.assertEqual(conflict.exception.code, 409)
 
-                def finish(prompt, references, output, before_submit, thread_id):
+                async def finish(prompt, references, output, before_submit, thread_id):
                     self.assertEqual(prompt, "cat")
                     self.assertEqual(references, [("image/png", PNG)])
                     self.assertEqual(thread_id, "")
                     before_submit()
                     output.write_bytes(MP4)
 
-                jobs.execute(*claimed, finish)
+                asyncio.run(jobs.execute(*claimed, finish))
                 with urlopen(Request(url + "/video", headers=headers), timeout=2) as res:
                     self.assertEqual(res.headers["Content-Type"], "video/mp4")
                     self.assertEqual(res.read(), MP4)
@@ -132,25 +133,25 @@ class WorkerTests(unittest.TestCase):
                     urlopen(Request(url, method="POST", headers=headers), timeout=2)
                 self.assertEqual(conflict.exception.code, 409)
 
-                def open_window(opened):
+                async def open_window(opened):
                     self.assertEqual(login.status(), "opening")
                     opened()
                     self.assertEqual(login.status(), "open")
                     self.assertFalse(login.queue())
 
-                def verify_window():
+                async def verify_window():
                     self.assertEqual(login.status(), "verifying")
                     self.assertFalse(login.queue())
 
-                self.assertTrue(login.run_pending(open_window, verify_window))
-                self.assertFalse(login.run_pending(open_window, verify_window))
+                self.assertTrue(asyncio.run(login.run_pending(open_window, verify_window)))
+                self.assertFalse(asyncio.run(login.run_pending(open_window, verify_window)))
                 with urlopen(Request(url, headers=headers), timeout=2) as res:
                     self.assertEqual(json.load(res)["state"], "ready")
                 self.assertTrue(login.queue())
-                self.assertTrue(login.run_pending(open_window, self.raise_expired_session))
+                self.assertTrue(asyncio.run(login.run_pending(open_window, self.raise_expired_session)))
                 self.assertEqual(login.status(), "needs_login")
                 self.assertTrue(login.queue())
-                self.assertTrue(login.run_pending(lambda _: self.raise_login_error(), verify_window))
+                self.assertTrue(asyncio.run(login.run_pending(lambda _: self.raise_login_error(), verify_window)))
                 self.assertEqual(login.status(), "failed")
             finally:
                 server.shutdown()
@@ -298,7 +299,85 @@ class WorkerTests(unittest.TestCase):
                 server.server_close()
                 thread.join()
 
-    def test_existing_thread_ignores_old_videos_inserted_after_send(self):
+
+
+class BrowserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ordinary_window_reuses_tab_until_idle_and_keeps_running_jobs_open(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory) / "profile"
+            browser = MuseJobBrowser(profile, os.getenv("MUSE_TEST_CHROMIUM"), None, idle_seconds=0.08)
+            destination = Path(directory) / "result.mp4"
+            start = asyncio.Event()
+            finish = asyncio.Event()
+            pages = []
+
+            async def create(page, prompt, *_args):
+                pages.append(page)
+                if prompt == "still rendering":
+                    start.set()
+                    await finish.wait()
+
+            with patch("browser.verify_session", new=AsyncMock()), patch("browser.create_video", side_effect=create):
+                try:
+                    await browser.run("first", destination, lambda: None, 1000)
+                    idle = browser.idle
+                    task = asyncio.create_task(browser.run("still rendering", destination, lambda: None, 1000))
+                    try:
+                        await asyncio.wait_for(start.wait(), 5)
+                        await asyncio.sleep(0.12)
+                        self.assertTrue(idle.cancelled())
+                        self.assertIs(pages[0], pages[1])
+                        self.assertFalse(pages[0].is_closed())
+                    finally:
+                        finish.set()
+                        await task
+                    await asyncio.wait_for(asyncio.shield(browser.idle), 5)
+                    self.assertTrue(pages[0].is_closed())
+                    self.assertIsNone(browser.context)
+                    await browser.run("next ordinary job", destination, lambda: None, 1000)
+                    self.assertIsNot(pages[0], pages[2])
+                finally:
+                    await browser.close()
+
+    async def test_only_tabs_for_the_same_explicit_thread_are_kept(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory) / "profile"
+            browser = MuseJobBrowser(profile, os.getenv("MUSE_TEST_CHROMIUM"), None, idle_seconds=0.2)
+            destination = Path(directory) / "result.mp4"
+            start = asyncio.Event()
+            finish = asyncio.Event()
+            pages = []
+
+            async def create(page, prompt, *_args):
+                pages.append(page)
+                if prompt == "pinned rendering":
+                    start.set()
+                    await finish.wait()
+
+            with patch("browser.verify_session", new=AsyncMock()), patch("browser.create_video", side_effect=create):
+                try:
+                    await browser.run("ordinary", destination, lambda: None, 1000)
+                    idle = browser.idle
+                    task = asyncio.create_task(browser.run("pinned rendering", destination, lambda: None, 1000, thread_id="first-thread"))
+                    try:
+                        await asyncio.wait_for(start.wait(), 5)
+                        await asyncio.wait_for(asyncio.shield(idle), 5)
+                        self.assertTrue(pages[0].is_closed())
+                        self.assertFalse(pages[1].is_closed())
+                    finally:
+                        finish.set()
+                        await task
+                    await browser.run("same thread", destination, lambda: None, 1000, thread_id="first-thread")
+                    await browser.run("different thread", destination, lambda: None, 1000, thread_id="second-thread")
+                    await asyncio.sleep(0.25)
+                    self.assertIs(pages[1], pages[2])
+                    self.assertIsNot(pages[1], pages[3])
+                    self.assertFalse(pages[1].is_closed())
+                    self.assertFalse(pages[3].is_closed())
+                finally:
+                    await browser.close()
+
+    async def test_existing_thread_ignores_old_videos_inserted_after_send(self):
         html = """<!doctype html><main>
           <section id="history"><div class="chat-user-bubble">Prior prompt</div></section>
           <form><textarea></textarea><button type="button" aria-label="Send">Send</button></form>
@@ -318,75 +397,84 @@ class WorkerTests(unittest.TestCase):
             setTimeout(() => document.querySelector('main').append(card('/new.mp4')), 150);
           };
           </script></main>"""
-        with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
-            browser = playwright.chromium.launch(executable_path=os.getenv("MUSE_TEST_CHROMIUM"))
+        async with async_playwright() as playwright:
+            temporary = tempfile.TemporaryDirectory()
+            self.addCleanup(temporary.cleanup)
+            directory = temporary.name
+            browser = await playwright.chromium.launch(executable_path=os.getenv("MUSE_TEST_CHROMIUM"))
             try:
-                page = browser.new_page()
-                page.route("https://**/*", lambda route: route.abort())
-                page.route(THREAD_SITE + "owned-thread", lambda route: route.fulfill(body=html, content_type="text/html"))
+                page = await browser.new_page()
+                await page.route("https://**/*", lambda route: route.abort())
+                await page.route(THREAD_SITE + "owned-thread", lambda route: route.fulfill(body=html, content_type="text/html"))
                 requests = []
 
-                def serve_video(route):
+                async def serve_video(route):
                     requests.append(route.request.url)
-                    route.fulfill(body=MP4, content_type="video/mp4")
+                    await route.fulfill(body=MP4, content_type="video/mp4")
 
-                page.route("https://muse.ai/*.mp4", serve_video)
+                await page.route("https://muse.ai/*.mp4", serve_video)
                 destination = Path(directory) / "result.mp4"
-                create_video(page, "Continue the scene", destination, lambda: None, 5000, thread_id="owned-thread")
+                await create_video(page, "Continue the scene", destination, lambda: None, 5000, thread_id="owned-thread")
                 self.assertEqual(page.url, THREAD_SITE + "owned-thread")
                 self.assertEqual(requests, ["https://muse.ai/new.mp4"])
                 self.assertEqual(destination.read_bytes(), MP4)
 
-                page.route(THREAD_SITE + "missing-thread", lambda route: route.fulfill(
+                await page.route(THREAD_SITE + "missing-thread", lambda route: route.fulfill(
                     body=html.replace("<main>", "<script>history.replaceState(null, '', '/thread/new')</script><main>"),
                     content_type="text/html"))
                 receipts = []
                 with self.assertRaisesRegex(RuntimeError, "configured conversation"):
-                    create_video(page, "Do not send", destination, lambda: receipts.append(True), 5000,
+                    await create_video(page, "Do not send", destination, lambda: receipts.append(True), 5000,
                                  thread_id="missing-thread")
                 self.assertEqual(receipts, [])
             finally:
-                browser.close()
+                await browser.close()
 
-    def test_chromium_reopens_the_same_login_profile(self):
-        with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
+    async def test_chromium_reopens_the_same_login_profile(self):
+        async with async_playwright() as playwright:
+            temporary = tempfile.TemporaryDirectory()
+            self.addCleanup(temporary.cleanup)
+            directory = temporary.name
             chromium = playwright.chromium
             executable = os.getenv("MUSE_TEST_CHROMIUM")
             seen = []
             for headless in (not bool(os.getenv("DISPLAY")), True):
-                context = launch(chromium, Path(directory), executable, None, headless)
+                context = await launch(chromium, Path(directory), executable, None, headless)
                 try:
                     page = context.pages[0]
-                    def server(route):
-                        seen.append(route.request.header_value("cookie") or "")
-                        route.fulfill(body="fixture", headers={
+                    async def server(route):
+                        seen.append(await route.request.header_value("cookie") or "")
+                        await route.fulfill(body="fixture", headers={
                             "Set-Cookie": "fixture_session=example; Max-Age=3600; Path=/; Secure; HttpOnly",
                             "Content-Type": "text/html",
                         })
-                    page.route(SITE, server)
-                    page.goto(SITE)
-                    page.route(SESSION_URL, lambda route: route.fulfill(json={"status": "assigned"}))
-                    verify_session(page)
+                    await page.route(SITE, server)
+                    await page.goto(SITE)
+                    await page.route(SESSION_URL, lambda route: route.fulfill(json={"status": "assigned"}))
+                    await verify_session(page)
                 finally:
-                    context.close()
+                    await context.close()
             self.assertEqual(seen, ["", "fixture_session=example"])
 
-    def test_chromium_reports_expired_sessions_and_inconclusive_workspace_status(self):
-        with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
-            context = launch(playwright.chromium, Path(directory), os.getenv("MUSE_TEST_CHROMIUM"), None, True)
+    async def test_chromium_reports_expired_sessions_and_inconclusive_workspace_status(self):
+        async with async_playwright() as playwright:
+            temporary = tempfile.TemporaryDirectory()
+            self.addCleanup(temporary.cleanup)
+            directory = temporary.name
+            context = await launch(playwright.chromium, Path(directory), os.getenv("MUSE_TEST_CHROMIUM"), None, True)
             try:
                 page = context.pages[0]
                 for status, body, expected in ((401, {}, "needs_login"), (407, {}, "proxy_failed"),
                                                (403, {}, "session_unverified"),
                                                (200, {"status": "pending"}, "session_unverified")):
-                    page.unroute(SESSION_URL)
-                    page.route(SESSION_URL, lambda route: route.fulfill(status=status, json=body))
+                    await page.unroute(SESSION_URL)
+                    await page.route(SESSION_URL, lambda route: route.fulfill(status=status, json=body))
                     with self.assertRaisesRegex(MuseSessionError, expected):
-                        verify_session(page)
+                        await verify_session(page)
             finally:
-                context.close()
+                await context.close()
 
-    def test_chromium_submits_once_and_ignores_stale_video(self):
+    async def test_chromium_submits_once_and_ignores_stale_video(self):
         html = """<!doctype html><main>
           <div data-testid="hatch-chat-attachment-presentation-video">
             <video src="/stale.mp4"></video>
@@ -418,28 +506,31 @@ class WorkerTests(unittest.TestCase):
           };
           </script></main>"""
         fixture = []
-        with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
-            browser = playwright.chromium.launch(executable_path=os.getenv("MUSE_TEST_CHROMIUM"))
+        async with async_playwright() as playwright:
+            temporary = tempfile.TemporaryDirectory()
+            self.addCleanup(temporary.cleanup)
+            directory = temporary.name
+            browser = await playwright.chromium.launch(executable_path=os.getenv("MUSE_TEST_CHROMIUM"))
             try:
-                page = browser.new_page()
-                page.route("https://**/*", lambda route: route.abort())
-                page.route(SITE, lambda route: route.fulfill(body=html, content_type="text/html"))
-                def serve_video(route):
+                page = await browser.new_page()
+                await page.route("https://**/*", lambda route: route.abort())
+                await page.route(SITE, lambda route: route.fulfill(body=html, content_type="text/html"))
+                async def serve_video(route):
                     fixture.append(route.request.url)
-                    route.fulfill(body=MP4, content_type="video/mp4")
+                    await route.fulfill(body=MP4, content_type="video/mp4")
 
-                page.route("https://muse.ai/new.mp4", serve_video)
+                await page.route("https://muse.ai/new.mp4", serve_video)
                 destination = Path(directory) / "result.mp4"
                 receipts = []
-                create_video(page, "A red circle", destination, lambda: receipts.append("saved"), 5000,
+                await create_video(page, "A red circle", destination, lambda: receipts.append("saved"), 5000,
                              [("image/png", PNG), ("image/png", PNG + b"second")])
                 self.assertEqual(receipts, ["saved"])
-                self.assertEqual(page.evaluate("window.submissions"), [["A red circle", 2]])
-                self.assertEqual(page.evaluate("window.uploads"), [["reference_1.png", 0], ["reference_2.png", 1]])
+                self.assertEqual(await page.evaluate("window.submissions"), [["A red circle", 2]])
+                self.assertEqual(await page.evaluate("window.uploads"), [["reference_1.png", 0], ["reference_2.png", 1]])
                 self.assertEqual(destination.read_bytes(), MP4)
                 self.assertEqual(set(fixture), {"https://muse.ai/new.mp4"})
             finally:
-                browser.close()
+                await browser.close()
 
 
 if __name__ == "__main__":

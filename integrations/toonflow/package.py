@@ -16,7 +16,7 @@ COMMON_FILES = {
     "LICENSE": "LICENSE",
     **{
         f"muse-video/{name}": f"plugins/muse-video/{name}"
-        for name in ("worker.py", "browser.py", "requirements.txt", "README.md", "LICENSE.mac2API")
+        for name in ("worker.py", "browser.py", "browser_proxy.py", "start.py", "requirements.txt", "README.md", "LICENSE.mac2API")
     },
 }
 

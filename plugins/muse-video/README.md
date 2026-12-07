@@ -8,6 +8,9 @@ In the local AI-Gateway management panel, select **OAuth → Add Muse Video acco
 
 The managed worker reuses its saved local port when available and picks a free port if another app owns it. The worker continues running through a Gateway restart, and Gateway starts it again if needed. Its browser profile, job history, pairing token and startup log (`worker-start.log`) are stored in `muse-video/` beside the active config.
 
+When updating the worker, let active jobs finish, then restart the worker from
+the updated source with the same Gateway config and state directory.
+
 To start the worker manually, run the following from the repository in a Terminal on the worker's desktop. Use the same config file as the running Gateway.
 
 ```bash
@@ -50,6 +53,13 @@ marker to distinguish the new result from historical videos.
 The worker accepts text-to-video and up to seven PNG, JPEG or WebP reference images per request, with a combined limit of 20 MB. Upload images using `POST /v1/tenant/media` with the customer key. Pass the resulting IDs in the order you want, for example `"references": ["<first-media-id>", "<second-media-id>"]`. The worker waits for each image to appear in the composer before uploading the next one. In the prompt, `[image1]` is the first attachment, `[image2]` is the second, and so on. If the prompt does not say otherwise, the worker asks Muse to use the first image as the opening frame. Duration, ratio and resolution are included in the prompt as preferences. Muse controls the delivered dimensions and duration. The worker saves the new MP4 in its state directory and AI-Gateway copies it into its scoped media store. The worker state contains prompts, uploaded references and output files, so use a private directory and apply your local retention policy.
 
 The worker binds to `127.0.0.1` and accepts one browser job at a time. A duplicate ID with the same prompt retrieves the existing job. The worker records submission before clicking Send. If Chromium is interrupted after that point and the MP4 is unavailable, the job is marked unknown for review, with any automatic resubmission disabled.
+
+The worker opens a job tab on demand. The ordinary tab starts a fresh Muse
+conversation for each new job and closes after 30 seconds without a job. The
+timer starts after generation and download finish and resets if the tab receives
+another job. An explicit `existing` request keeps a separate tab for its bound
+conversation. A later request for that same conversation reuses that tab. Retained
+tabs are released when the worker stops or opens a new sign-in session.
 
 ## Verify
 

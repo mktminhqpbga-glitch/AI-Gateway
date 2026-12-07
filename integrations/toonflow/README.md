@@ -74,6 +74,11 @@ Khởi động lại Gateway sau khi cấu hình và cập nhật worker. Tài k
 đăng nhập trong worker phải mở được cuộc trò chuyện. Mỗi URL chỉ gán cho một
 khóa; nếu chưa gán, Gateway sẽ từ chối chế độ dùng cuộc trò chuyện có sẵn.
 
+Cửa sổ của chế độ **Tạo cuộc trò chuyện mới** tự đóng sau 30 giây rảnh, tính
+từ lúc tạo và tải video xong. Khi chọn **Dùng cuộc trò chuyện có sẵn**, worker
+giữ riêng cửa sổ của cuộc trò chuyện đã gán để dùng tiếp ở lần gửi sau. Với
+worker đang chạy riêng, đợi tác vụ hoàn tất rồi khởi động lại worker từ bản mới.
+
 Chế độ tạo cuộc trò chuyện mới là mặc định và không cần khai báo URL. Chế độ dùng
 cuộc trò chuyện có sẵn gửi thêm một mã theo dõi ngắn trong tin nhắn Muse để nhận
 diện video của lần gửi hiện tại, kể cả khi video cũ tải muộn.

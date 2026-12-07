@@ -1,6 +1,7 @@
 """Loopback worker for AI-Gateway Muse Web video jobs."""
 
 import argparse
+import asyncio
 import base64
 import binascii
 from contextlib import ExitStack, contextmanager
@@ -22,7 +23,7 @@ from urllib.parse import unquote, urlsplit
 
 import yaml
 
-from browser import IMAGE_EXTENSIONS, MuseSessionError, check_profile, run_video, sign_in, valid_thread_id
+from browser import IMAGE_EXTENSIONS, MuseJobBrowser, MuseSessionError, check_profile, sign_in, valid_thread_id
 from browser_proxy import HTTPProxyRelay
 
 JOB_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -219,7 +220,7 @@ class Jobs:
                 db.execute("UPDATE jobs SET state = 'preparing' WHERE id = ?", (row[0],))
         return row
 
-    def execute(self, job_id, prompt, refs, thread_id, run):
+    async def execute(self, job_id, prompt, refs, thread_id, run):
         submitted = False
 
         def before_submit():
@@ -228,7 +229,7 @@ class Jobs:
             submitted = True
 
         try:
-            run(prompt, decode_references(json.loads(refs)), self.video_path(job_id), before_submit, thread_id)
+            await run(prompt, decode_references(json.loads(refs)), self.video_path(job_id), before_submit, thread_id)
         except MuseSessionError as error:
             self.update(job_id, "unknown" if submitted else error.state)
         except Exception:
@@ -268,25 +269,25 @@ class BrowserLogin:
             if self.state != "queued":
                 self.state = state
 
-    def run_pending(self, sign_in_to_profile, verify_profile):
+    async def run_pending(self, sign_in_to_profile, verify_profile):
         with self.lock:
             if self.state != "queued":
                 return False
             self.state = "opening"
         try:
-            sign_in_to_profile(lambda: self.set_state("open"))
+            await sign_in_to_profile(lambda: self.set_state("open"))
         except MuseSessionError as error:
             self.set_state(error.state)
         except Exception:
             self.set_state("failed")
         else:
-            self.verify(verify_profile)
+            await self.verify(verify_profile)
         return True
 
-    def verify(self, verify_profile):
+    async def verify(self, verify_profile):
         self.set_state("verifying")
         try:
-            verify_profile()
+            await verify_profile()
         except MuseSessionError as error:
             self.set_state(error.state)
         except Exception:
@@ -394,6 +395,41 @@ def worker_http_handler(jobs, token, login=None, desktop_available=True):
     return Handler
 
 
+async def serve_jobs(jobs, login, profile, executable, proxy, verify_saved_profile):
+    browser = MuseJobBrowser(profile, executable, proxy)
+
+    async def run(prompt, references, destination, before_submit, thread_id):
+        try:
+            await browser.run(prompt, destination, before_submit, 8 * 60 * 1000, references, thread_id)
+        except MuseSessionError as error:
+            login.session_changed(error.state)
+            raise
+        else:
+            login.session_changed("ready")
+
+    async def sign_in_to_profile(window_opened):
+        # The visible login page needs exclusive access to the worker profile.
+        await browser.close()
+        await sign_in(profile, executable, proxy, window_opened)
+
+    async def verify_profile():
+        await check_profile(profile, executable, proxy)
+
+    try:
+        if verify_saved_profile:
+            await login.verify(verify_profile)
+        while True:
+            jobs.changed.clear()
+            if await login.run_pending(sign_in_to_profile, verify_profile):
+                continue
+            if row := jobs.claim():
+                await jobs.execute(*row, run)
+            else:
+                await asyncio.to_thread(jobs.changed.wait, 1)
+    finally:
+        await browser.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--login", action="store_true")
@@ -431,8 +467,8 @@ def main():
             proxy = {"server": relay.url}
         if args.login:
             try:
-                sign_in(profile, args.chromium, proxy)
-                check_profile(profile, args.chromium, proxy)
+                asyncio.run(sign_in(profile, args.chromium, proxy))
+                asyncio.run(check_profile(profile, args.chromium, proxy))
             except MuseSessionError as error:
                 parser.exit(1, f"Muse session: {error.state}\n")
             except Exception:
@@ -458,32 +494,8 @@ def main():
         thread = threading.Thread(target=http.serve_forever, daemon=True)
         thread.start()
 
-        def run(prompt, references, destination, before_submit, thread_id):
-            try:
-                run_video(profile, args.chromium, proxy, prompt, destination, before_submit, 8 * 60 * 1000, references, thread_id)
-            except MuseSessionError as error:
-                login.session_changed(error.state)
-                raise
-            else:
-                login.session_changed("ready")
-
-        def sign_in_to_profile(window_opened):
-            sign_in(profile, args.chromium, proxy, window_opened)
-
-        def verify_profile():
-            check_profile(profile, args.chromium, proxy)
-
         try:
-            if verify_saved_profile:
-                login.verify(verify_profile)
-            while True:
-                jobs.changed.clear()
-                if login.run_pending(sign_in_to_profile, verify_profile):
-                    continue
-                if row := jobs.claim():
-                    jobs.execute(*row, run)
-                else:
-                    jobs.changed.wait(1)
+            asyncio.run(serve_jobs(jobs, login, profile, args.chromium, proxy, verify_saved_profile))
         except KeyboardInterrupt:
             pass
         finally:
