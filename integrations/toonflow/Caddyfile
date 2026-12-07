@@ -1,0 +1,9 @@
+{$AI_GATEWAY_HOST:gateway.example.com} {
+	@toonflow path /v1/models /v1/models/* /v1/chat/completions /v1/tenant/*
+	handle @toonflow {
+		reverse_proxy {$AI_GATEWAY_UPSTREAM:127.0.0.1:8317}
+	}
+	handle {
+		respond 404
+	}
+}

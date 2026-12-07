@@ -4,6 +4,36 @@ Bản tích hợp độc lập dưới dạng nhà cung cấp media tùy chỉnh
 trong Toonflow gửi tác vụ đến AI-Gateway qua API khách hàng. AI-Gateway xử lý model,
 phân quyền và quota. Toonflow nhận tệp kết quả để lưu trong dự án.
 
+## Cùng một commit cho Local và Proxy
+
+Khi cập nhật, dùng cùng commit AI-Gateway để build backend và lấy plugin. Trong
+checkout dùng cho bản cập nhật, chạy `git rev-parse HEAD` để xem commit và đóng
+gói cả hai chế độ từ đó bằng Python 3:
+
+```sh
+python3 integrations/toonflow/package.py --output-dir ~/Downloads
+```
+
+Hai ZIP có cùng mã commit trong tên tệp. `SOURCE.txt` trong mỗi ZIP ghi commit
+đầy đủ và chế độ tương ứng. Có thể chọn commit cụ thể bằng `--ref <SHA>`.
+
+| Chế độ | Địa chỉ plugin media | Địa chỉ AI văn bản |
+| --- | --- | --- |
+| Local | `http://127.0.0.1:8317` | `http://127.0.0.1:8317/v1` |
+| Proxy HTTPS | `https://gateway.example.com` | `https://gateway.example.com/v1` |
+
+Chọn Local khi máy chủ Toonflow truy cập được loopback của máy chạy Gateway.
+Với Proxy, thay `gateway.example.com` bằng tên miền của bạn. Nếu dùng Caddy,
+trỏ DNS về máy chủ Caddy rồi chạy cấu hình mẫu. Caddy dùng cổng 80 và 443 để
+phục vụ HTTPS và cấp chứng chỉ. Có thể để Gateway lắng nghe `127.0.0.1:8317`
+khi hai dịch vụ cùng máy. Nếu Caddy ở máy khác, đặt `AI_GATEWAY_UPSTREAM`
+thành địa chỉ nội bộ và cổng mà Caddy truy cập được.
+[Caddyfile](Caddyfile)
+
+```sh
+AI_GATEWAY_HOST=gateway.example.com caddy run --config Caddyfile --adapter caddyfile
+```
+
 ## Cài đặt
 
 1. Trong AI-Gateway, mở **Khách hàng & API**, tạo hoặc chọn một khóa khách hàng

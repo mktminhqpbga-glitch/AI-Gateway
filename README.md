@@ -7,6 +7,7 @@ Repository này lưu **mã nguồn** của hệ thống quản trị CPAMC và b
 - **Triển khai hiện tại:** backend phục vụ giao diện CPAMC từ `http://127.0.0.1:8317/management.html`; **không cần chạy** Vite Preview cổng 6969.
 - **Build UI:** `bun install && bun run build`; sau đó chép `dist/index.html` vào thư mục `static/management.html` của CLIProxyAPI runtime.
 - **Build backend:** `cd backend && go build -o cli-proxy-api ./cmd/server` (cấu hình và dữ liệu chạy phải quản lý riêng, **không commit**).
+- **Toonflow:** Chọn Local hoặc Proxy HTTPS và dùng cùng commit cho plugin và backend. [Cấu hình và đóng gói Toonflow](integrations/toonflow/README.md#cùng-một-commit-cho-local-và-proxy)
 
 **OAuth Antigravity:** bản nguồn GitHub không chứa client credential viết cứng. Nếu cần tính năng này, cấu hình `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID` và `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET` trong **môi trường chạy riêng**, không đưa giá trị vào Git.
 
