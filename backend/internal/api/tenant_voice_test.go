@@ -150,7 +150,7 @@ func testTenantGeminiVoiceCatalogAndWAV(t *testing.T, modelID string, proxy bool
 		handler.ServeHTTP(rec, req)
 		return rec
 	}
-	catalog := call(http.MethodGet, "/v0/management/tenants/catalog", managementKey, "", "")
+	catalog := call(http.MethodGet, "/v8/management/tenants/catalog", managementKey, "", "")
 	var entries struct {
 		Data []struct {
 			ID    string `json:"id"`
@@ -168,13 +168,17 @@ func testTenantGeminiVoiceCatalogAndWAV(t *testing.T, modelID string, proxy bool
 		t.Fatalf("Gemini TTS was not selectable for Voice (%d)", catalog.Code)
 	}
 	store := s.tenantAPI.Store
-	created := call(http.MethodPost, "/v0/management/tenants/accounts", managementKey, "", `{"name":"Voice Gemini","requests_per_minute":60,"models":[{"kind":"voice","upstream_model":"`+modelID+`","price_credits":2}]}`)
+	created := call(http.MethodPost, "/v8/management/tenants/accounts", managementKey, "", `{"name":"Voice Gemini","requests_per_minute":60,"models":[{"kind":"voice","upstream_model":"`+modelID+`","price_credits":2}]}`)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("could not assign the Gemini Voice model: HTTP %d %s", created.Code, created.Body)
 	}
 	var account tenantcli.AccountCreated
 	if err := json.Unmarshal(created.Body.Bytes(), &account); err != nil || len(account.Models) != 1 || account.APIKey == "" {
 		t.Fatal("could not read the created voice route and client key")
+	}
+	capabilities := call(http.MethodGet, "/v1/tenant/capabilities", account.APIKey, "", "")
+	if capabilities.Code != http.StatusOK || !strings.Contains(capabilities.Body.String(), `"audio_formats":["wav"]`) {
+		t.Fatalf("Gemini TTS should advertise WAV for Toonflow: %d %s", capabilities.Code, capabilities.Body)
 	}
 	path := "/v1/tenant/models/" + account.Models[0].ID + "/voice/generate"
 	rejected := call(http.MethodPost, path, account.APIKey, "gemini-voice-invalid", `{"input":"Xin chào","response_format":"mp3"}`)

@@ -29,6 +29,7 @@ func (*vertexVeoFixtureExecutor) PrepareRequest(req *http.Request, credential *c
 func TestTenantVertexVeoPersistsOperationAndResumesWithoutSubmittingAgain(t *testing.T) {
 	t.Setenv("MANAGEMENT_PASSWORD", "test-local")
 	server := newTestServer(t)
+	server.tenantAPI.Stop()
 	store := server.tenantAPI.Store
 	manager := server.handlers.AuthManager
 	manager.RegisterExecutor(&vertexVeoFixtureExecutor{})
@@ -44,8 +45,10 @@ func TestTenantVertexVeoPersistsOperationAndResumesWithoutSubmittingAgain(t *tes
 	models := registry.GetGlobalRegistry()
 	models.RegisterClient(authID, "vertex", []*registry.ModelInfo{{ID: model, OwnedBy: "google", Type: "vertex"}})
 	t.Cleanup(func() { models.UnregisterClient(authID) })
-	if !server.tenantVideoRouteAvailable(context.Background(), "vertex", model) ||
-		server.tenantVideoRouteAvailable(context.Background(), "meta", model) {
+	routeModel := tenantcli.Model{Kind: "video", Provider: "vertex", UpstreamModel: model, PricingUnit: "video_second"}
+	available := server.tenantVideoAvailable(context.Background(), routeModel)
+	routeModel.Provider = "meta"
+	if !available || server.tenantVideoAvailable(context.Background(), routeModel) {
 		t.Fatal("incorrect Veo availability")
 	}
 	req := httptest.NewRequest(http.MethodGet, "/v0/management/tenants/catalog", nil)
@@ -122,7 +125,7 @@ func TestTenantVertexVeoPersistsOperationAndResumesWithoutSubmittingAgain(t *tes
 	if rec.Code != http.StatusBadRequest || store.Usage(user.ID, key.ID) != 0 {
 		t.Fatalf("invalid Veo options reached reservation: %d %s", rec.Code, rec.Body.String())
 	}
-	_, err = store.Submit(identity, route, "video", "generate", "veo-fixture-key", []byte(`{"prompt":"A red circle","seconds":4,"aspect_ratio":"9:16"}`))
+	_, err = store.Submit(identity, route, "video", "generate", "veo-fixture-key", []byte(`{"prompt":"A red circle","duration":4,"aspect_ratio":"portrait"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,15 +174,14 @@ func TestTenantVertexVeoPersistsOperationAndResumesWithoutSubmittingAgain(t *tes
 		return response, err
 	})))
 	defer cancel()
-	payload := map[string]any{"prompt": "A red circle", "seconds": "4", "aspect_ratio": "9:16"}
-	if _, _, id, err := server.executeTenantVertexVeo(first, store, *claimed, payload); id != operation || !errors.Is(err, context.Canceled) {
+	if _, _, id, err := server.tenantAPI.Executor(first, *claimed); id != operation || !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected interruption after saving operation: id=%s err=%v", id, err)
 	}
 	persisted, err := store.GetJobForKey(user.ID, key.ID, claimed.ID)
 	if err != nil || persisted.UpstreamAuthID != authID || persisted.UpstreamJobID != operation {
 		t.Fatalf("operation receipt not persisted: %v", err)
 	}
-	out, units, _, err := server.executeTenantVertexVeo(ctx, store, persisted, payload)
+	out, units, _, err := server.tenantAPI.Executor(ctx, persisted)
 	if err != nil || units != 4 || starts != 1 || polls != 1 {
 		t.Fatalf("resume: starts=%d polls=%d units=%d err=%v", starts, polls, units, err)
 	}

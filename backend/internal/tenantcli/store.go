@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -130,6 +131,18 @@ type Identity struct {
 	User User
 	Key  APIKey
 }
+
+func voiceAudioFormats(provider string) []string {
+	switch provider {
+	case "gemini", "google":
+		return []string{"wav"}
+	case "xai":
+		return []string{"mp3", "wav"}
+	default:
+		return nil
+	}
+}
+
 type Store struct {
 	// ValidateJobInput can apply provider-specific policy before quota reservation.
 	// Set it before accepting requests.
@@ -662,11 +675,6 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 		if len(payload["prompt"]) == 0 && len(payload["messages"]) == 0 && (kind != "voice" || len(payload["input"]) == 0 && len(payload["text"]) == 0) {
 			return ErrInvalid
 		}
-		if s.ValidateJobInput != nil {
-			if err := s.ValidateJobInput(m, currentKey.ID, payload); err != nil {
-				return err
-			}
-		}
 		if kind == "voice" {
 			var text string
 			for _, field := range []string{"input", "text", "prompt"} {
@@ -690,8 +698,12 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 			}
 			if raw := payload["response_format"]; len(raw) > 0 {
 				var format string
-				if json.Unmarshal(raw, &format) != nil || format != "mp3" && format != "wav" && format != "flac" && format != "opus" {
+				if json.Unmarshal(raw, &format) != nil {
 					return ErrInvalid
+				}
+				formats := voiceAudioFormats(m.Provider)
+				if !slices.Contains(formats, format) {
+					return fmt.Errorf("%w: định dạng Voice TTS được hỗ trợ: %s", ErrInvalid, strings.Join(formats, ", "))
 				}
 			}
 			canonical, err := json.Marshal(strings.TrimSpace(text))
@@ -730,6 +742,11 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 			input, e = json.Marshal(payload)
 			if e != nil || len(input) > defaultRequestBytes {
 				return ErrInvalid
+			}
+		}
+		if s.ValidateJobInput != nil {
+			if err := s.ValidateJobInput(m, currentKey.ID, payload); err != nil {
+				return err
 			}
 		}
 		if kind == "video" || kind == "voice" || action == "edit" {

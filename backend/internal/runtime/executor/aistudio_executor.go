@@ -386,6 +386,23 @@ func (e *AIStudioExecutor) consumeStream(
 		metadataLogged := false
 		var relayFrames helps.RelaySSEBuffer
 		zeroOutputGuard := helps.NewGeminiZeroOutputStreamGuard(false, responseFormat)
+		emitTranslatedLine := func(line []byte) bool {
+			chunk := cliproxyexecutor.StreamChunk{Payload: ensureColonSpacedJSON(line)}
+			if streamErr != nil {
+				if _, ok := helps.TranslatedClaudeStreamErrorPayload(responseFormat, [][]byte{line}); ok {
+					chunk.PayloadError = streamErr
+				}
+			}
+			select {
+			case out <- chunk:
+				if len(chunk.Payload) > 0 {
+					zeroOutputGuard.MarkEmitted()
+				}
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		}
 		failZeroOutput := func(finishReason string) bool {
 			streamErr = newGeminiZeroOutputStatusErr(helps.GeminiZeroOutputErrorMessage(responseFormat, finishReason))
 			helps.RecordAPIResponseError(ctx, e.cfg, streamErr)
@@ -402,14 +419,8 @@ func (e *AIStudioExecutor) consumeStream(
 			if replayAccumulator != nil && replayAccumulator.terminal && !replayCommitted && antigravityStreamChunksHaveTerminalCommitEvent(lines) {
 				commitReplay()
 			}
-			for i := range lines {
-				spaced := ensureColonSpacedJSON(lines[i])
-				select {
-				case out <- cliproxyexecutor.StreamChunk{Payload: spaced}:
-					if len(spaced) > 0 {
-						zeroOutputGuard.MarkEmitted()
-					}
-				case <-ctx.Done():
+			for _, line := range lines {
+				if !emitTranslatedLine(line) {
 					return false
 				}
 			}
@@ -497,9 +508,7 @@ func (e *AIStudioExecutor) consumeStream(
 			})
 			commitReplay()
 			for _, line := range lines {
-				select {
-				case out <- cliproxyexecutor.StreamChunk{Payload: ensureColonSpacedJSON(line)}:
-				case <-ctx.Done():
+				if !emitTranslatedLine(line) {
 					return
 				}
 			}
@@ -605,10 +614,8 @@ func (e *AIStudioExecutor) consumeStream(
 					return newGeminiTranslatedClaudeErrorStatusErr(msg)
 				})
 				commitReplay()
-				for i := range lines {
-					select {
-					case out <- cliproxyexecutor.StreamChunk{Payload: ensureColonSpacedJSON(lines[i])}:
-					case <-ctx.Done():
+				for _, line := range lines {
+					if !emitTranslatedLine(line) {
 						return false
 					}
 				}

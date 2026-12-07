@@ -5,6 +5,7 @@ const jobId = 'a'.repeat(32);
 const imageId = 'b'.repeat(32);
 const referenceId = 'c'.repeat(32);
 const videoId = 'd'.repeat(32);
+const audioId = 'e'.repeat(32);
 
 const models = [
   {
@@ -33,13 +34,14 @@ const models = [
 type ProviderContext = ThisParameterType<typeof provider.generateImage>;
 type RecordedRequest = { path: string; options: RequestInit };
 
-function fixture() {
+function fixture(audioFormats?: string[] | null) {
   const calls: RecordedRequest[] = [];
   const saved: Parameters<NonNullable<ProviderContext['saveTaskData']>>[0][] = [];
   const config = {
     gatewayUrl: 'http://127.0.0.1:8317/proxy/v1/tenant/',
     apiKey: 'agw_test_only',
     videoModel: 'clip',
+    voiceModel: 'narrator',
   };
   const context: ProviderContext = {
     config,
@@ -54,7 +56,14 @@ function fixture() {
         expect(new Headers(options.headers).get('Authorization')).toBe('Bearer agw_test_only');
         const path = url.pathname.slice('/proxy/v1/tenant'.length);
         calls.push({ path, options });
-        if (path === '/models') return Response.json({ data: models });
+        if (path === '/models') return Response.json({
+          data: audioFormats === null
+            ? [...models, { id: 'narrator', type: 'voice', provider: 'gemini' }]
+            : models,
+        });
+        if (path === '/capabilities') return Response.json({
+          data: [{ model: 'narrator', type: 'voice', generate: true, audio_formats: audioFormats ?? undefined }],
+        });
         if (path === '/media') return Response.json({ id: referenceId }, { status: 201 });
         if (path.startsWith('/models/')) return Response.json({ job_id: jobId }, { status: 202 });
         if (path === '/jobs/' + jobId) {
@@ -63,7 +72,7 @@ function fixture() {
             status: 'completed',
             output: {
               data: [{ media_id: imageId, url: 'https://untrusted.example/asset' }],
-              media_id: videoId,
+              media_id: saved[0]?.kind === 'voice' ? audioId : videoId,
             },
           });
         }
@@ -71,12 +80,42 @@ function fixture() {
           return new Response('image', { headers: { 'Content-Type': 'image/png' } });
         if (path === '/media/' + videoId)
           return new Response('video', { headers: { 'Content-Type': 'video/mp4' } });
+        if (path === '/media/' + audioId) {
+          const mime = audioFormats?.[0] === 'mp3' ? 'audio/mpeg' : 'audio/wav';
+          return new Response('audio', { headers: { 'Content-Type': mime } });
+        }
         throw new Error('Unexpected path ' + path);
       }) as typeof fetch,
     },
   };
   return { calls, saved, context };
 }
+
+test.each([
+  { provider: 'Gemini', formats: ['wav'], extension: 'wav', mime: 'audio/wav' },
+  { provider: 'xAI', formats: ['mp3', 'wav'], extension: 'mp3', mime: 'audio/mpeg' },
+  { provider: 'Gemini on an older Gateway', formats: null, extension: 'wav', mime: 'audio/wav' },
+])('uses the supported format for $provider', async ({ formats, extension, mime }) => {
+  const { calls, context, saved } = fixture(formats);
+  const audio = await provider.generateAudio.call(context, { model: 'voice-default', text: 'Xin chào' });
+  const submission = calls.find(({ path }) => path === '/models/narrator/voice/generate');
+  expect(JSON.parse(String(submission?.options.body))).toMatchObject({
+    input: 'Xin chào', response_format: extension,
+  });
+  expect(audio[0]).toMatchObject({ mediaType: 'audio', mimeType: mime, name: `${audioId}.${extension}` });
+  calls.length = 0;
+  expect(await provider.resumeTask.call(context, saved[0])).toEqual(audio);
+  expect(calls.map(({ path }) => path)).toEqual(['/jobs/' + jobId, '/media/' + audioId]);
+});
+
+test('rejects an unsupported explicit Voice format before submitting', async () => {
+  const { calls, context, saved } = fixture(['wav']);
+  await expect(provider.generateAudio.call(context, {
+    model: 'voice-default', text: 'Xin chào', format: 'mp3',
+  })).rejects.toThrow('hỗ trợ định dạng wav');
+  expect(calls.map(({ path }) => path)).toEqual(['/capabilities']);
+  expect(saved).toHaveLength(0);
+});
 
 test('imports a reference image, chooses the scoped default and returns authenticated output bytes', async () => {
   const { calls, context, saved } = fixture();

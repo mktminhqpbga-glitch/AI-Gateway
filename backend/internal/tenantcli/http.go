@@ -556,8 +556,13 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 		if model.PoolID == "" {
 			model.PoolID = model.Provider
 		}
-		if model.Kind == "voice" && model.Enabled && (a.MediaEnabled == nil || !a.MediaEnabled(model, "generate")) {
-			sendError(c, fmt.Errorf("%w: model Voice chưa có adapter TTS và nguồn cung cấp được xác minh", ErrInvalid))
+		if model.Enabled && (model.Kind == "video" || model.Kind == "voice") &&
+			(a.MediaEnabled == nil || !a.MediaEnabled(model, "generate")) {
+			message := "model Voice chưa có adapter TTS và nguồn cung cấp được xác minh"
+			if model.Kind == "video" {
+				message = "model video chưa hỗ trợ tạo video bằng khóa khách hàng trong chế độ Gateway đang chạy"
+			}
+			sendError(c, fmt.Errorf("%w: %s", ErrInvalid, message))
 			return
 		}
 		if e := a.Store.UpsertModel(model); e != nil {
@@ -825,9 +830,13 @@ func (a *API) ClientRoutes(g *gin.RouterGroup) {
 		for _, m := range models {
 			mediaReady := a.MediaEnabled != nil && a.MediaEnabled(m, "generate")
 			editReady := a.MediaEnabled != nil && a.MediaEnabled(m, "edit")
-			data = append(data, gin.H{"model": m.ID, "type": m.Kind,
+			entry := gin.H{"model": m.ID, "type": m.Kind,
 				"generate": m.Kind == "text" || m.Kind == "image" || mediaReady,
-				"edit":     editReady, "references": editReady || mediaReady && a.videoReferencesEnabled(m)})
+				"edit":     editReady, "references": editReady || mediaReady && a.videoReferencesEnabled(m)}
+			if m.Kind == "voice" && mediaReady {
+				entry["audio_formats"] = voiceAudioFormats(m.Provider)
+			}
+			data = append(data, entry)
 		}
 		c.JSON(http.StatusOK, gin.H{"data": data})
 	})

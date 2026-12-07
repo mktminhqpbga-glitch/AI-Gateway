@@ -242,8 +242,12 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 			rewriter = NewStreamRewriter(StreamRewriteOptions{RewriteModel: aliasResult.OriginalAlias})
 		}
 		emit := func(chunk cliproxyexecutor.StreamChunk) bool {
-			if chunk.Err != nil && !failed {
-				if ctxErr := ctx.Err(); ctxErr != nil {
+			resultErr := chunk.Err
+			if resultErr == nil {
+				resultErr = chunk.PayloadError
+			}
+			if resultErr != nil && !failed {
+				if ctxErr := ctx.Err(); ctxErr != nil && chunk.PayloadError == nil {
 					if retryAfterFromError(chunk.Err) != nil {
 						m.recordCanceledUpstreamCooldown(ctx, auth, provider, resultModel, routeModel, opts, chunk.Err, ephemeralResult, executionSeq)
 						failed = true
@@ -256,15 +260,19 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 				}
 				failed = true
 				entry := logEntryWithRequestID(ctx)
-				warnLogUpstreamFailure(ctx, entry, provider, resultModel, auth, time.Since(streamStart), chunk.Err)
-				rerr := resultErrorFromError(chunk.Err)
-				action, okAction := matchRequestScopedErrorAction(auth, chunk.Err, m.requestScopedErrorConfig(ctx))
+				warnLogUpstreamFailure(ctx, entry, provider, resultModel, auth, time.Since(streamStart), resultErr)
+				rerr := resultErrorFromError(resultErr)
+				action, okAction := matchRequestScopedErrorAction(auth, resultErr, m.requestScopedErrorConfig(ctx))
 				result := Result{AuthID: auth.ID, Provider: provider, Model: resultModel, RouteModel: routeModel, Success: false, Error: rerr, Options: opts, AccessToken: accessToken, CredentialVersion: auth.CredentialVersion, RegistrationEpoch: auth.RegistrationEpoch, ExecutionSeq: executionSeq}
-				result.RetryAfter = retryAfterFromError(chunk.Err)
-				result.CredentialScope = isCredentialScopedError(chunk.Err)
+				result.RetryAfter = retryAfterFromError(resultErr)
+				result.CredentialScope = isCredentialScopedError(resultErr)
 				applyRequestScopedActionToResult(action, okAction, &result)
-				m.recordExecutionResult(ctx, result, auth, ephemeralResult)
-				if okAction && !isRequestTerminatedError(chunk.Err) && !isRequestStopError(chunk.Err) && !isTOSViolationError(chunk.Err) {
+				resultCtx := ctx
+				if chunk.PayloadError != nil {
+					resultCtx = context.WithoutCancel(ctx)
+				}
+				m.recordExecutionResult(resultCtx, result, auth, ephemeralResult)
+				if chunk.Err != nil && okAction && !isRequestTerminatedError(chunk.Err) && !isRequestStopError(chunk.Err) && !isTOSViolationError(chunk.Err) {
 					if isRequestScopedStop(action, okAction) {
 						chunk.Err = wrapRequestStopError(chunk.Err)
 					} else {

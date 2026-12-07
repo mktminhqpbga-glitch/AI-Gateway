@@ -28,6 +28,9 @@ func TestTenantVoiceTTSUsesScopedKeyAndRejectsUnverifiedMusic(t *testing.T) {
 	if _, err := s.Submit(identity, model.ID, "voice", "generate", "voice-reference-001", []byte(`{"input":"xin chào","references":["other-customer-media"]}`)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("TTS must reject unrelated reference IDs: %v", err)
 	}
+	if _, err := s.Submit(identity, model.ID, "voice", "generate", "voice-format-001", []byte(`{"input":"xin chào","response_format":"flac"}`)); !errors.Is(err, ErrInvalid) || s.Usage(created.User.ID, created.Key.ID) != 0 {
+		t.Fatalf("xAI does not accept FLAC; reject before reservation: %v", err)
+	}
 	job, err := s.Submit(identity, model.ID, "voice", "generate", "voice-tts-test-001", []byte(`{"task":"tts","input":"Xin chào","voice":"eve"}`))
 	if err != nil || job.Kind != "voice" || job.Status != "queued" || job.Reserved != 4 {
 		t.Fatalf("TTS reservation: %+v, %v", job, err)

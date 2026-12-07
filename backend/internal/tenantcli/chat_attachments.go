@@ -54,7 +54,7 @@ func prepareChatAttachments(payload map[string]json.RawMessage, provider string)
 	if json.Unmarshal(payload["messages"], &messages) != nil {
 		return false, false, nil
 	}
-	nativeAV := provider == "gemini" || provider == "vertex"
+	nativeAV := provider == "gemini" || provider == "google" || provider == "vertex"
 	for _, message := range messages {
 		var parts []json.RawMessage
 		if json.Unmarshal(message["content"], &parts) != nil {
@@ -154,5 +154,5 @@ func chatAttachment(raw json.RawMessage, nativeAV bool) (bool, json.RawMessage, 
 }
 
 func videoInputError() error {
-	return errors.New("model đã chọn không nhận video gốc qua Gateway. Chọn Gemini để giữ âm thanh hoặc chọn Phân tích bằng khung hình")
+	return errors.New("model đã chọn không nhận video gốc qua Gateway. Chọn một model Gemini có hỗ trợ video để giữ âm thanh hoặc chọn Phân tích bằng khung hình")
 }

@@ -534,16 +534,27 @@ async function generateVoice(context: Context, request: AudioRequest) {
   ) {
     throw taskFailed('TTS chưa hỗ trợ nhạc, âm thanh tham chiếu hoặc tùy chỉnh giọng nâng cao.');
   }
-  const format = (request.format ?? 'mp3').trim().toLowerCase();
-  if (!['mp3', 'wav', 'flac', 'opus'].includes(format)) {
-    throw taskFailed('Định dạng TTS phải là mp3, wav, flac hoặc opus.');
-  }
   const client = createClient(context);
-  const response: { data?: { model: string; type: string; generate: boolean }[] } =
+  const response: {
+    data?: { model: string; type: string; generate: boolean; audio_formats?: string[] }[];
+  } =
     await (await client.request('/capabilities')).json();
-  if (!response.data?.some((item) =>
-      item.model === request.model && item.type === 'voice' && item.generate === true)) {
+  const capability = response.data?.find((item) =>
+    item.model === request.model && item.type === 'voice' && item.generate === true
+  );
+  if (!capability) {
     throw taskFailed('Chưa có quyền dùng model Voice TTS được xác minh. Không gửi tác vụ.');
+  }
+  let formats = capability.audio_formats;
+  if (!formats) {
+    // Older Gateways expose the provider on the scoped model list.
+    const catalog: { data?: Model[] } = await (await client.request('/models')).json();
+    const route = catalog.data?.find((item) => item.type === 'voice' && item.id === request.model);
+    formats = route?.provider === 'gemini' || route?.provider === 'google' ? ['wav'] : ['mp3', 'wav'];
+  }
+  const format = request.format?.trim().toLowerCase() || formats[0];
+  if (!format || !formats.includes(format)) {
+    throw taskFailed(`Route Voice TTS này hỗ trợ định dạng ${formats.join(', ')}.`);
   }
   const body: Record<string, string> = {
     prompt: input,
@@ -577,7 +588,7 @@ async function generateVoice(context: Context, request: AudioRequest) {
 export default {
   id: 'aiGateway',
   label: 'AI-Gateway',
-  version: '2.2.1',
+  version: '2.2.2',
   readme:
     'Kết nối ảnh, video và Voice TTS từ AI-Gateway bằng khóa khách hàng agw_. Voice chỉ gửi khi backend xác minh quyền và adapter TTS; tạo nhạc hiện chưa khả dụng.',
   rules: [

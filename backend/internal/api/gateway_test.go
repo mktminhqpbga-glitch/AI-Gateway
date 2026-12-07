@@ -102,6 +102,16 @@ func TestGatewayKeepsTenantKeysAndCoreAdministrationSeparate(t *testing.T) {
 	if rec.Code != http.StatusOK || len(catalog.Array()) != 2 || catalog.Get("1.tenant_video_generation").Bool() {
 		t.Fatal("catalog offered an unsupported tenant video route")
 	}
+	videoAccount := fmt.Sprintf(`{"name":"Video","monthly_limit":20,"requests_per_minute":60,"models":[{"kind":"video","upstream_model":%q,"price_credits":1}]}`, videoModel)
+	rec = gatewayRequest(gateway, http.MethodPost, "/v8/management/tenants/accounts", adminKey, videoAccount, false)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Muse Video") {
+		t.Fatalf("unsupported split Gateway video account: %d %s", rec.Code, rec.Body)
+	}
+	videoRoute := fmt.Sprintf(`{"id":"direct-grok","kind":"video","label":"Direct Grok","upstream_model":%q,"provider":"xai","price_credits":1,"max_concurrent":1,"enabled":true}`, videoModel)
+	rec = gatewayRequest(gateway, http.MethodPost, "/v8/management/tenants/models", adminKey, videoRoute, false)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "chế độ Gateway") {
+		t.Fatalf("unsupported split Gateway video route: %d %s", rec.Code, rec.Body)
+	}
 
 	newAccount := fmt.Sprintf(`{"name":"Test","monthly_limit":20,"requests_per_minute":60,"models":[{"kind":"text","upstream_model":%q,"price_credits":1}]}`, upstreamModel)
 	rec = gatewayRequest(gateway, http.MethodPost, "/v8/management/tenants/accounts", adminKey, newAccount, false)

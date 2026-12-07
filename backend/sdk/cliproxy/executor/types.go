@@ -286,6 +286,9 @@ type StreamChunk struct {
 	// Incomplete reports that the upstream stream ended in an incomplete terminal state
 	// (e.g., response.incomplete) even if protocol translation mapped it to a normal chunk.
 	Incomplete bool
+	// PayloadError reports a terminal error encoded in Payload. Record it before
+	// forwarding the protocol frame, which may cause the client to disconnect.
+	PayloadError error
 	// Err reports any terminal error encountered while producing chunks.
 	Err error
 }

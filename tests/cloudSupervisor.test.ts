@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -103,10 +103,12 @@ cp "$FIXTURE_TOOLS/bin/cli-proxy-api" "$2"`
       predicate: (status: { current: string; latest: string; state: string }) => boolean
     ) => {
       const deadline = Date.now() + 5000;
+      const statusPath = join(update, 'status.json');
       while (Date.now() < deadline) {
-        const file = Bun.file(join(update, 'status.json'));
-        if (await file.exists()) {
-          const status = await file.json();
+        // The supervisor atomically replaces this file. Read through one file
+        // descriptor so the size and contents come from the same revision.
+        if (existsSync(statusPath)) {
+          const status = JSON.parse(readFileSync(statusPath, 'utf8'));
           if (predicate(status)) return status;
         }
         if (supervisorProcess?.exitCode != null) {

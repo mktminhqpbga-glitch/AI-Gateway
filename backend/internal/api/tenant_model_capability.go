@@ -41,12 +41,21 @@ func tenantVideoEndpointSupportsModel(provider, model string) bool {
 	}
 }
 
-func (s *Server) tenantVideoRouteAvailable(ctx context.Context, provider, model string) bool {
+func (s *Server) tenantVideoAvailable(ctx context.Context, model tenantcli.Model) bool {
+	if model.Provider == museVideoProvider && model.UpstreamModel == museVideoModel {
+		return model.PricingUnit == "request" && s.tenantMuseVideoPlugin() != nil
+	}
 	if s.gatewayCore != nil {
 		return false
 	}
-	if provider == "vertex" && tenantcli.IsVertexVeoModel(model) {
-		return s.vertexVeoCredential(ctx, model, "") != nil
+	if !isTenantVeoModel(model) {
+		return tenantVideoEndpointSupportsModel(model.Provider, model.UpstreamModel)
 	}
-	return tenantVideoEndpointSupportsModel(provider, model)
+	if model.PricingUnit == "request" {
+		if found, _ := s.veoCandidates(model.UpstreamModel); found {
+			return true
+		}
+	}
+	return (model.PricingUnit == "request" || model.PricingUnit == "video_second") &&
+		s.vertexVeoCredential(ctx, model.UpstreamModel, "") != nil
 }

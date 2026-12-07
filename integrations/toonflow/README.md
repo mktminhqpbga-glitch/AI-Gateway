@@ -150,9 +150,8 @@ Kiểm tra mã nguồn từ thư mục gốc của AI-Gateway bằng
 ### Voice / Audio trong giao diện nhà cung cấp
 
 - Trong cửa sổ chỉnh sửa nhà cung cấp AI-Gateway có thêm dòng **Voice / Audio — chưa có model TTS được xác minh**. Đây là **mục trạng thái không có quyền tạo media**, không phải mô hình thật. Không gửi tác vụ khi người dùng chọn mục này.
-- Backend CLI có luồng `voice/generate` cho TTS xAI; khả năng sử dụng thực tế phụ thuộc route Voice được cấp và adapter được xác minh. Không tự chuyển `gemini-music` (hoặc model chat) sang giọng nói hay âm nhạc.
-- Tệp provider cung cấp `generateAudio`: chỉ khi API `GET /v1/tenant/capabilities` chứng thực model `type: voice`, `generate: true`, adapter mới cho phép gửi `POST /v1/tenant/models/{model}/voice/generate`. Kết quả âm thanh trả qua `media_id` và lưu dưới dạng `audio`.
-- Để kích hoạt thật, cần kết nối/cấp quyền xAI TTS trong CLI, tạo route Voice cho khách hàng, nhập **ID route Voice TTS đã xác minh** vào cấu hình Toonflow và chọn **AI-Gateway · Voice TTS**. Không yêu cầu API tạo thử có tính phí chỉ để kiểm tra model.
+- Kết nối Gemini TTS hoặc xAI TTS trong Gateway, cấp route Voice cho khóa khách hàng rồi nhập **ID route Voice TTS** vào cấu hình Toonflow. Chọn **AI-Gateway · Voice TTS** khi tạo giọng.
+- Plugin kiểm tra quyền và định dạng qua `GET /v1/tenant/capabilities` trước khi gửi yêu cầu. Gemini TTS xuất WAV. xAI TTS mặc định xuất MP3 và cũng hỗ trợ WAV.
 - API tạo nhạc vẫn chưa có adapter được xác minh và không được bật.
 
 ### Cấu hình mới và tính tương thích

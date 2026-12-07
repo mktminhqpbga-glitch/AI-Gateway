@@ -800,8 +800,16 @@ func TestAIStudioExecutorClaudeMalformedFunctionCallCancelAfterErrorRecordsCondu
 					})
 				}
 			}
+			if mode == "stream_end" && ctx.Err() == nil {
+				t.Fatal("client did not receive the Claude SSE error frame")
+			}
 			assertMalformedFunctionCallFailedUsage(t, capture.records)
 			assertMalformedFunctionCallConductorResultUncooled(t, manager, auth.ID, "gemini-4-argon", resultHook.results)
+			select {
+			case extra := <-resultHook.results:
+				t.Fatalf("failure recorded twice: %+v", extra)
+			default:
+			}
 			if errClient := <-clientDone; errClient != nil {
 				t.Fatal(errClient)
 			}

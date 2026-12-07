@@ -35,6 +35,33 @@ func isTenantVeoModel(model tenantcli.Model) bool {
 	return model.Kind == "video" && (model.Provider == "vertex" || model.Provider == "google")
 }
 
+func (s *Server) useLegacyVeoAdapter(ctx context.Context, job tenantcli.Job) bool {
+	model := job.Snapshot.UpstreamModel
+	if !tenantcli.IsVertexVeoModel(model) {
+		return false
+	}
+	if job.PriceUnit == "video_second" {
+		return true
+	}
+	if job.UpstreamJobID == "" {
+		ready, _ := s.veoCandidates(model)
+		return !ready && s.vertexVeoCredential(ctx, model, "") != nil
+	}
+	// Older receipts may use an endpoint (for example global) that differs
+	// from the current adapter. Match the stored receipt without resubmitting.
+	credential := s.vertexVeoCredential(ctx, model, job.UpstreamAuthID)
+	if credential == nil || credential.ID != job.UpstreamAuthID {
+		return false
+	}
+	if target, ok := veoCredentialTarget(credential); ok {
+		if _, matches := target.operationModel(job.UpstreamJobID); matches {
+			return false
+		}
+	}
+	_, resource := vertexVeoEndpoint(credential, model)
+	return (vertexVeoClient{resource: resource}).validOperation(job.UpstreamJobID)
+}
+
 func veoCredentialTarget(auth *coreauth.Auth) (veoTarget, bool) {
 	if auth == nil || auth.Disabled || auth.Status == coreauth.StatusDisabled ||
 		auth.Provider != "vertex" || strings.TrimSpace(auth.Attributes["api_key"]) != "" {
