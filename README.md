@@ -8,7 +8,12 @@ Repository này lưu **mã nguồn** của hệ thống quản trị CPAMC và b
 - **Build UI:** `bun install && bun run build`; sau đó chép `dist/index.html` vào thư mục `static/management.html` của CLIProxyAPI runtime.
 - **Build backend:** dùng Go 1.26.11 trở lên và chạy `cd backend && go build -o cli-proxy-api ./cmd/server`. Quản lý cấu hình và dữ liệu chạy trong runtime riêng.
 
-**OAuth Antigravity:** bản nguồn GitHub không chứa client credential viết cứng. Nếu cần tính năng này, cấu hình `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID` và `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET` trong **môi trường chạy riêng**, không đưa giá trị vào Git.
+**OAuth Antigravity:** đặt `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID` và
+`CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET` của OAuth client được cấp quyền trong
+môi trường của tiến trình Gateway hoặc trong tệp `.env` tại thư mục Gateway
+được khởi chạy. Nếu dùng trình giám sát, đặt tệp tại `runtime/.env` của lần
+triển khai đó. Dùng client hỗ trợ callback `http://localhost:51121/oauth-callback`
+rồi khởi động lại Gateway và bắt đầu phiên đăng nhập mới.
 
 Xem [bản đồ đầu vào và đầu ra](docs/luong-dau-vao-dau-ra.md) cho Toonflow, API khách hàng, Muse và bảng quản trị.
 

@@ -1248,6 +1248,7 @@
     "login_proxy_label": "Прокси для новых входов",
     "login_proxy_placeholder": "socks5://user:pass@host:port",
     "login_proxy_clear": "Очистить",
+    "antigravity_client_not_configured": "Укажите идентификатор и секрет клиента Antigravity OAuth в окружении Gateway, затем перезапустите Gateway.",
     "login_proxy_invalid": "Недопустимый URL прокси. Укажите http, https, socks5 или socks5h с хостом (для socks5 нужен порт), без пути и параметров запроса.",
     "login_proxy_in_use": "Вход выполняется через прокси",
     "sign_up_prompt": "Нет аккаунта?",

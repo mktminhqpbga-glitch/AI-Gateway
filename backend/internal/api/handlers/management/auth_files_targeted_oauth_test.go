@@ -34,8 +34,8 @@ type targetedTestAntigravityOAuthService struct {
 	accessToken string
 }
 
-func (s *targetedTestAntigravityOAuthService) BuildAuthURL(state, _ string) string {
-	return "https://accounts.google.com/o/oauth2/v2/auth?state=" + state
+func (s *targetedTestAntigravityOAuthService) BuildAuthURL(state, _ string) (string, error) {
+	return "https://accounts.google.com/o/oauth2/v2/auth?state=" + state, nil
 }
 
 func (s *targetedTestAntigravityOAuthService) ExchangeCodeForTokens(_ context.Context, code, _ string) (*antigravity.TokenResponse, error) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,14 +18,66 @@ import (
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
+func TestAntigravityOAuthV8UsesRuntimeClientCredentials(t *testing.T) {
+	const envID = "CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID"
+	const envSecret = "CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET"
+	const fixtureID = "fixture-client.apps.googleusercontent.com"
+	const fixtureSecret = "fixture-oauth-secret"
+	h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: t.TempDir()}, nil)
+	router := gin.New()
+	router.GET("/v8/management/oauth/auth-url", h.StartOAuthV8)
+
+	for _, tc := range []struct {
+		name, clientID, clientSecret string
+		status                       int
+	}{
+		{"missing id", " ", fixtureSecret, http.StatusServiceUnavailable},
+		{"missing secret", fixtureID, "", http.StatusServiceUnavailable},
+		{"loaded after package init", " " + fixtureID + " ", fixtureSecret, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(envID, tc.clientID)
+			t.Setenv(envSecret, tc.clientSecret)
+			response := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, "/v8/management/oauth/auth-url?provider=antigravity", nil)
+			router.ServeHTTP(response, request)
+			var body struct {
+				URL   string `json:"url"`
+				State string `json:"state"`
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.State != "" {
+				t.Cleanup(func() { CancelOAuthSession(body.State) })
+			}
+			if response.Code != tc.status {
+				t.Fatalf("got HTTP %d, want %d (client URL returned: %t)", response.Code, tc.status, body.URL != "")
+			}
+			if tc.status != http.StatusOK {
+				if body.URL != "" || body.State != "" || body.Error != "antigravity_oauth_client_not_configured" {
+					t.Fatal("missing credentials must return a setup error without starting OAuth")
+				}
+				return
+			}
+			parsed, err := url.Parse(body.URL)
+			if err != nil || parsed == nil || parsed.Query().Get("client_id") != fixtureID || body.State == "" ||
+				parsed.Query().Get("state") != body.State || strings.Contains(response.Body.String(), fixtureSecret) {
+				t.Fatal("the started session must use the runtime client ID without exposing the client secret")
+			}
+		})
+	}
+}
+
 type stubAntigravityProjectOAuthService struct {
 	email      string
 	projectID  string
 	projectErr error
 }
 
-func (s *stubAntigravityProjectOAuthService) BuildAuthURL(state, _ string) string {
-	return "https://accounts.google.com/o/oauth2/v2/auth?state=" + state
+func (s *stubAntigravityProjectOAuthService) BuildAuthURL(state, _ string) (string, error) {
+	return "https://accounts.google.com/o/oauth2/v2/auth?state=" + state, nil
 }
 
 func (s *stubAntigravityProjectOAuthService) ExchangeCodeForTokens(_ context.Context, code, _ string) (*antigravity.TokenResponse, error) {

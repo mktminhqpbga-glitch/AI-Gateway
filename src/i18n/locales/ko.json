@@ -1234,6 +1234,7 @@
     "login_proxy_label": "새 로그인에 사용할 프록시",
     "login_proxy_placeholder": "socks5://user:pass@host:port",
     "login_proxy_clear": "지우기",
+    "antigravity_client_not_configured": "Gateway 실행 환경에 Antigravity OAuth 클라이언트 ID와 시크릿을 설정한 후 Gateway를 다시 시작하세요.",
     "login_proxy_invalid": "프록시 URL이 올바르지 않습니다. 호스트와 함께 http, https, socks5 또는 socks5h를 사용하세요(socks5는 포트 필요). 경로나 쿼리는 넣을 수 없습니다.",
     "login_proxy_in_use": "프록시를 통해 로그인 중",
     "sign_up_prompt": "계정이 없나요?",
