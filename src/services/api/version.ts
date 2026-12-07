@@ -46,4 +46,13 @@ export const versionApi = {
   sourceUpdate: () => apiClient.get<SourceUpdateStatus>('/server/source-update', { timeout: 4000 }),
   requestSourceUpdate: (commit: string) => apiClient.post('/server/source-update', { commit }),
   checkLatest: () => apiClient.get<Record<string, unknown>>('/server/latest-version'),
+  async checkForUpdate(serverVersion?: string | null) {
+    const source = await versionApi.sourceUpdate().catch((error: unknown) => {
+      if ((error as { status?: number })?.status === 404) return null;
+      throw error;
+    });
+    if (source) return { type: 'source', source } as const;
+    if (isSourceBuildVersion(serverVersion)) return { type: 'unmanaged-source' } as const;
+    return { type: 'release', release: await versionApi.checkLatest() } as const;
+  },
 };

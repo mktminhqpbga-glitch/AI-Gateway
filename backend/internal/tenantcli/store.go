@@ -131,10 +131,13 @@ type Identity struct {
 	Key  APIKey
 }
 type Store struct {
-	db       *bolt.DB
-	path     string
-	keyVault cipher.AEAD
-	mediaMu  sync.Mutex
+	// ValidateJobInput can apply provider-specific policy before quota reservation.
+	// Set it before accepting requests.
+	ValidateJobInput func(Model, string, map[string]json.RawMessage) error
+	db               *bolt.DB
+	path             string
+	keyVault         cipher.AEAD
+	mediaMu          sync.Mutex
 }
 
 var bucketNames = []string{"users", "keys", "models", "grants", "defaults", "prices", "jobs", "idempotency", "plugins", "files", "billing", "key_grants", "key_defaults", "request_logs", keySecretsBucket, chatInputsBucket}
@@ -658,6 +661,11 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 		}
 		if len(payload["prompt"]) == 0 && len(payload["messages"]) == 0 && (kind != "voice" || len(payload["input"]) == 0 && len(payload["text"]) == 0) {
 			return ErrInvalid
+		}
+		if s.ValidateJobInput != nil {
+			if err := s.ValidateJobInput(m, currentKey.ID, payload); err != nil {
+				return err
+			}
 		}
 		if kind == "voice" {
 			var text string

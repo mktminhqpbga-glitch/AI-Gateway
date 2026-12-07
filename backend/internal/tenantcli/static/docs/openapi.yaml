@@ -46,10 +46,19 @@ paths:
         The total JSON request limit is 20 MB for inline attachments, including
         base64 overhead, and 1 MB for text-only requests. The server or provider
         may apply a lower limit.
+        Jobs use the metered queue; stream responses are returned as OpenAI SSE after settlement. X-AI-Gateway-Job-Id identifies the job and X-Should-Retry is false.
       security: [{tenantKey: []}]
+      parameters:
+        - {name: Idempotency-Key, in: header, schema: {type: string, minLength: 8, maxLength: 128}}
       responses:
-        '200': {description: Chat completion}
-        '400': {description: Invalid request or attachments unsupported by the selected model}
+        '200': {description: Chat completion JSON or an SSE stream}
+        '400': {description: Invalid or unsupported chat input}
+        '401': {description: Invalid, expired or revoked scoped key}
+        '403': {description: Text model unavailable to this key}
+        '409': {description: Idempotency key was used with another request}
+        '429': {description: Request rate or quota exceeded}
+        '502': {description: Upstream task failed or requires reconciliation}
+        '504': {description: Gateway stopped waiting for the task. Its ID is in X-AI-Gateway-Job-Id.}
         '413': {description: Request exceeds the size limit}
   /v1/images/generations:
     post:
@@ -83,7 +92,7 @@ paths:
   /v1/tenant/models/{model}/{kind}/{action}:
     post:
       summary: Submit tenant model job
-      description: Text and image generation are available. Verified image and video adapters accept uploaded reference IDs. Voice generation supports TTS with verified xAI models only. Send {"input":"Xin chào","voice":"eve","response_format":"mp3","task":"tts"} to /v1/tenant/models/{model}/voice/generate. Poll the job ID and download output from its returned media_id. AI music has no verified provider and remains unavailable. Unsupported media models return 501 before submission.
+      description: Text and image generation are available. Verified image and video adapters accept uploaded reference IDs. Voice generation supports TTS with verified xAI models only. Send {"input":"Xin chào","voice":"eve","response_format":"mp3","task":"tts"} to /v1/tenant/models/{model}/voice/generate. Poll the job ID and download output from its returned media_id. AI music has no verified provider and remains unavailable. Unsupported media models return 501 before submission. Supported xAI, Muse and Vertex AI Veo video routes are available; Veo accepts one PNG/JPEG reference as its opening frame.
       security: [{tenantKey: []}]
       parameters:
         - {name: model, in: path, required: true, schema: {type: string}}
@@ -110,6 +119,7 @@ paths:
                 duration:
                   description: Alias for seconds on supported video models. Both fields must agree if supplied together.
                   oneOf: [{type: integer}, {type: string}]
+                muse_conversation: {type: string, enum: [new, existing], description: Muse Video only. Existing uses the private conversation configured for the calling key.}
       responses:
         '202': {description: Queued job ID}
         '400': {description: Invalid or conflicting media settings}

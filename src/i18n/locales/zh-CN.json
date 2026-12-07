@@ -2184,6 +2184,8 @@
     "source_compare": "比较版本",
     "source_update_restart": "更新并重启",
     "source_updating": "正在构建更新…",
+    "source_update_branch": "更新分支 {{branch}}",
+    "source_update_up_to_date": "当前已是 {{branch}} 的最新提交（{{commit}}）。",
     "source_update_queued": "正在等待更新开始…",
     "source_update_restarting": "正在使用更新后的版本重启…",
     "source_update_reload_panel": "重新加载管理界面",

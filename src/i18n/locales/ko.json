@@ -2191,6 +2191,8 @@
     "source_compare": "버전 비교",
     "source_update_restart": "업데이트 및 재시작",
     "source_updating": "업데이트를 빌드하는 중…",
+    "source_update_branch": "업데이트 브랜치 {{branch}}",
+    "source_update_up_to_date": "{{branch}}의 최신 커밋({{commit}})을 사용하고 있습니다.",
     "source_update_queued": "업데이트 시작을 기다리는 중…",
     "source_update_restarting": "업데이트된 빌드로 다시 시작하는 중…",
     "source_update_reload_panel": "관리 화면 다시 불러오기",

@@ -21,12 +21,7 @@ import {
   useThemeStore,
 } from '@/stores';
 import { apiClient, configApi, modelsApi, versionApi } from '@/services/api';
-import {
-  isSourceBuildVersion,
-  isSourceCommit,
-  panelNeedsReload,
-  sourceUpdateProgress,
-} from '@/services/api/version';
+import { isSourceCommit, panelNeedsReload } from '@/services/api/version';
 import { useApiKeysForModels } from '@/hooks/useApiKeysForModels';
 import { formatDateTimeValue } from '@/utils/format';
 import { classifyModels } from '@/utils/models';
@@ -302,47 +297,43 @@ export function SystemPage() {
   const handleVersionCheck = useCallback(async () => {
     setCheckingVersion(true);
     try {
-      const source = await versionApi.sourceUpdate().catch((error: { status?: number }) => {
-        if (error.status === 404) return null;
-        throw error;
-      });
-      if (source) {
-        const progress = sourceUpdateProgress(source.state);
-        if (progress) {
-          showNotification(t(progress), 'info');
-        } else if (source.state === 'blocked' || source.state === 'failed') {
-          showNotification(
-            t(
-              source.reason
-                ? `system_info.source_update_${source.reason}`
-                : 'system_info.source_update_failed',
-              {
-                branch: source.branch,
-              }
-            ),
-            'warning'
-          );
-        } else if (!isSourceCommit(source.latest) || !isSourceCommit(source.current)) {
-          showNotification(t('system_info.source_update_check_unavailable'), 'warning');
-        } else if (source.latest !== source.current) {
-          showNotification(
-            t('system_info.version_update_available', {
-              version: `${source.branch || 'source'}-${source.latest.slice(0, 7)}`,
-            }),
-            'info'
-          );
-        } else if (panelNeedsReload(appVersion, source.current)) {
-          showNotification(t('system_info.source_update_panel_outdated'), 'warning');
-        } else {
-          showNotification(t('system_info.version_is_latest'), 'success');
-        }
-        return;
-      }
-      if (isSourceBuildVersion(auth.serverVersion)) {
+      const result = await versionApi.checkForUpdate(auth.serverVersion);
+      if (result.type === 'unmanaged-source') {
         showNotification(t('system_info.source_update_setup_required'), 'warning');
         return;
       }
-      const data = await versionApi.checkLatest();
+      if (result.type === 'source') {
+        const { current, latest, state, reason, branch } = result.source;
+        const branchLabel = branch || t('system_info.version_unknown');
+        if (state === 'blocked' || state === 'failed') {
+          const message = reason
+            ? `system_info.source_update_${reason}`
+            : 'system_info.source_update_failed';
+          showNotification(t(message, { branch: branchLabel }), 'warning');
+        } else if (state === 'queued' || state === 'building' || state === 'restarting') {
+          showNotification(t('system_info.source_updating'), 'info');
+        } else if (!isSourceCommit(current) || !isSourceCommit(latest)) {
+          showNotification(
+            t('system_info.source_update_source_unavailable', { branch: branchLabel }),
+            'warning'
+          );
+        } else if (latest !== current) {
+          const version = branch ? `${branch}-${latest.slice(0, 7)}` : latest.slice(0, 7);
+          showNotification(t('system_info.version_update_available', { version }), 'info');
+        } else if (panelNeedsReload(appVersion, current)) {
+          showNotification(t('system_info.source_update_panel_outdated'), 'warning');
+        } else {
+          showNotification(
+            t('system_info.source_update_up_to_date', {
+              branch: branchLabel,
+              commit: current.slice(0, 7),
+            }),
+            'success'
+          );
+        }
+        return;
+      }
+      const data = result.release;
       const latestRaw = data?.['latest-version'] ?? data?.latest_version ?? data?.latest ?? '';
       const latest = typeof latestRaw === 'string' ? latestRaw : String(latestRaw ?? '');
       const comparison = compareVersions(latest, auth.serverVersion);

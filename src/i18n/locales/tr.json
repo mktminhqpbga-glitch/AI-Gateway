@@ -2191,6 +2191,8 @@
     "source_compare": "Sürümleri karşılaştır",
     "source_update_restart": "Güncelle ve yeniden başlat",
     "source_updating": "Güncelleme derleniyor…",
+    "source_update_branch": "Güncelleme dalı {{branch}}",
+    "source_update_up_to_date": "{{branch}} dalının son commit’ini kullanıyorsunuz ({{commit}}).",
     "source_update_queued": "Güncellemenin başlaması bekleniyor…",
     "source_update_restarting": "Güncellenmiş derlemeyle yeniden başlatılıyor…",
     "source_update_reload_panel": "Yönetim panelini yeniden yükle",

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/MoeForge/moego/json"
@@ -67,6 +68,9 @@ func TestTenantStandardAPIKeyGuardIsolation(t *testing.T) {
 	if missing := call(http.MethodGet, "/v1/models/ungranted-text", scopedSecret); missing.Code != 404 || bytes.Contains(missing.Body.Bytes(), []byte("legacy")) {
 		t.Fatalf("ungranted model detail leaked: %d %s", missing.Code, missing.Body.String())
 	}
+	if resp := call(http.MethodPost, "/v1/chat/completions", scopedSecret, `{}`); resp.Code != http.StatusBadRequest {
+		t.Fatalf("tenant chat did not validate the empty conversation: %d %s", resp.Code, resp.Body.String())
+	}
 	for _, path := range []string{"/v1/images/generations", "/v1/videos"} {
 		resp := call(http.MethodPost, path, scopedSecret)
 		if resp.Code != 501 || bytes.Contains(resp.Body.Bytes(), []byte("legacy")) {
@@ -102,7 +106,7 @@ func TestTenantStandardAPIKeyGuardIsolation(t *testing.T) {
 		t.Fatalf("existing tenant key cannot list: %d", resp.Code)
 	}
 	logs, total, err := s.RequestLogs(100, 0)
-	if err != nil || total != 9 {
+	if err != nil || total != 10 {
 		t.Fatalf("standard tenant requests not audited: total=%d err=%v", total, err)
 	}
 	denied := 0
@@ -116,5 +120,83 @@ func TestTenantStandardAPIKeyGuardIsolation(t *testing.T) {
 	}
 	if denied != 2 {
 		t.Fatalf("missing denied standard API log rows: %d", denied)
+	}
+}
+
+func TestTenantStandardChatUsesScopedBilling(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	s := openTest(t)
+	u, _, _ := seedTest(t, s)
+	scoped, secret, err := s.IssueScopedKey(u.ID, "Chat", 2, 60, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.GrantKey(scoped.ID, "codex-text", true); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	api := NewAPI(s, func(_ context.Context, job Job) (json.RawMessage, int64, string, error) {
+		calls.Add(1)
+		if job.KeyID != scoped.ID || job.ModelID != "codex-text" || bytes.Contains(job.Input, []byte(`"stream`)) {
+			t.Error("chat did not submit the authorized model as a metered non-streaming job")
+		}
+		return json.RawMessage(`{"id":"chatcmpl-fixture","object":"chat.completion","created":1,"model":"gpt-text","choices":[{"index":0,"message":{"role":"assistant","content":"Hi!","tool_calls":[{"id":"call_fixture","type":"function","function":{"name":"find_scene","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}}`), 1, "", nil
+	})
+	t.Cleanup(api.Stop)
+	r := gin.New()
+	r.POST("/v1/chat/completions", api.StandardAPIKeyGuard(), func(c *gin.Context) {
+		t.Error("tenant chat reached the legacy handler")
+		c.Status(http.StatusInternalServerError)
+	})
+	identity, err := s.Authenticate(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(body, requestKey string) *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("Content-Type", "application/json")
+		if requestKey != "" {
+			req.Header.Set("Idempotency-Key", requestKey)
+		}
+		r.ServeHTTP(response, req)
+		return response
+	}
+	const body = `{"model":"codex-text","messages":[{"role":"user","content":"hi"}]}`
+	if response := call(strings.Replace(body, "codex-text", "ungranted-text", 1), ""); response.Code != http.StatusForbidden {
+		t.Fatalf("ungranted chat got HTTP %d", response.Code)
+	}
+	const requestKey = "fixture-chat-1"
+	stream := call(strings.TrimSuffix(body, "}")+`,"stream":true,"stream_options":{"include_usage":true}}`, requestKey)
+	if stream.Code != http.StatusOK || !strings.HasPrefix(stream.Header().Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("chat stream = HTTP %d %s", stream.Code, stream.Body)
+	}
+	for _, fragment := range []string{`"model":"codex-text"`, `"content":"Hi!"`, `"id":"call_fixture","index":0`, `"finish_reason":"tool_calls"`, `"total_tokens":5`, "data: [DONE]\n\n"} {
+		if !strings.Contains(stream.Body.String(), fragment) {
+			t.Fatalf("stream missing %q: %s", fragment, stream.Body)
+		}
+	}
+	jobID := stream.Header().Get("X-AI-Gateway-Job-Id")
+	if jobID == "" {
+		t.Fatal("missing job ID")
+	}
+	completion := call(body, requestKey)
+	if completion.Code != http.StatusOK || completion.Header().Get("X-AI-Gateway-Job-Id") != jobID ||
+		!strings.Contains(completion.Body.String(), `"object":"chat.completion"`) || !strings.Contains(completion.Body.String(), `"model":"codex-text"`) {
+		t.Fatalf("idempotent JSON completion = HTTP %d %s", completion.Code, completion.Body)
+	}
+	job, err := s.GetJobForKey(identity.User.ID, identity.Key.ID, jobID)
+	if err != nil || job.Status != "completed" || job.Charged != 2 || calls.Load() != 1 {
+		t.Fatalf("expected exactly one billed completion, job=%+v calls=%d err=%v", job, calls.Load(), err)
+	}
+	if response := call(body, ""); response.Code != http.StatusTooManyRequests {
+		t.Fatalf("quota exhaustion returned HTTP %d", response.Code)
+	}
+	if err := s.RevokeKey(scoped.ID); err != nil {
+		t.Fatal(err)
+	}
+	if response := call(body, requestKey); response.Code != http.StatusUnauthorized || calls.Load() != 1 {
+		t.Fatalf("revoked key reused a completion, status=%d calls=%d", response.Code, calls.Load())
 	}
 }

@@ -20,6 +20,12 @@ import (
 )
 
 func TestMuseVideoPluginTenantRoute(t *testing.T) {
+	for _, mode := range []string{"new", "existing"} {
+		t.Run(mode, func(t *testing.T) { testMuseVideoPluginTenantRoute(t, mode) })
+	}
+}
+
+func testMuseVideoPluginTenantRoute(t *testing.T, mode string) {
 	const token = "test-muse-worker-token-long"
 	var posts atomic.Int32
 	created := make(chan string, 1)
@@ -45,6 +51,7 @@ func TestMuseVideoPluginTenantRoute(t *testing.T) {
 			var params struct {
 				Prompt     string   `json:"prompt"`
 				References []string `json:"references"`
+				ThreadID   string   `json:"thread_id"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&params); err != nil ||
 				!strings.Contains(params.Prompt, "A red circle") ||
@@ -52,6 +59,14 @@ func TestMuseVideoPluginTenantRoute(t *testing.T) {
 				!strings.Contains(params.Prompt, "[image1] is attachment 1. [image2] is attachment 2.") ||
 				!slices.Equal(params.References, expected) {
 				t.Error("worker did not receive media settings or references in the API's declared order")
+			}
+			if mode == "existing" {
+				if action != "thread" || params.ThreadID != "owned-thread" ||
+					!strings.Contains(params.Prompt, "assets from earlier in this conversation") {
+					t.Error("worker did not receive the configured conversation")
+				}
+			} else if action != "" || params.ThreadID != "" {
+				t.Error("a new job must use the default worker route")
 			}
 			if posts.Add(1) != 1 {
 				t.Error("job was submitted more than once")
@@ -72,6 +87,7 @@ func TestMuseVideoPluginTenantRoute(t *testing.T) {
 	t.Setenv("MUSE_VIDEO_PLUGIN_TOKEN", token)
 	t.Setenv("MUSE_VIDEO_PLUGIN_URL", worker.URL)
 	t.Setenv("MANAGEMENT_PASSWORD", "local-test")
+	t.Setenv("MUSE_VIDEO_PLUGIN_THREADS", "")
 	server := newTestServer(t)
 	t.Cleanup(server.tenantAPI.Stop)
 
@@ -127,6 +143,15 @@ func TestMuseVideoPluginTenantRoute(t *testing.T) {
 	}
 	request := fmt.Sprintf(`{"prompt":"A red circle","duration":4,"aspect_ratio":"9:16","quality":"720p","references":[%q,%q]}`,
 		secondMedia.ID, firstMedia.ID)
+	if mode == "existing" {
+		request = strings.TrimSuffix(request, "}") + `,"muse_conversation":"existing"}`
+		denied := call(http.MethodPost, endpoint, customer.APIKey, request)
+		if denied.Code != http.StatusForbidden || posts.Load() != 0 ||
+			server.tenantAPI.Store.Usage(customer.User.ID, customer.Key.ID) != 0 {
+			t.Fatalf("unbound request reached the worker or reserved quota: HTTP %d", denied.Code)
+		}
+		t.Setenv("MUSE_VIDEO_PLUGIN_THREADS", fmt.Sprintf(`{%q:"https://muse.ai/thread/owned-thread"}`, customer.Key.ID))
+	}
 	rec := call(http.MethodPost, endpoint, customer.APIKey, request)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("submitting Muse job failed: HTTP %d %s", rec.Code, rec.Body)
@@ -166,6 +191,28 @@ func TestMuseVideoPluginTenantRoute(t *testing.T) {
 		return
 	}
 	t.Fatal("Muse job did not complete")
+}
+
+func TestMuseConversationBindingsAreScoped(t *testing.T) {
+	t.Setenv("MUSE_VIDEO_PLUGIN_THREADS", `{"key-a":"https://muse.ai/thread/owned-thread"}`)
+	if id, err := resolveMuseConversation("existing", "key-a"); err != nil || id != "owned-thread" {
+		t.Fatalf("own binding: got %q, %v", id, err)
+	}
+	if _, err := resolveMuseConversation("existing", "key-b"); err == nil {
+		t.Fatal("unrelated key must not reuse another key's thread")
+	}
+	t.Setenv("MUSE_VIDEO_PLUGIN_THREADS", `{"key-a":"https://muse.ai/thread/owned-thread","key-b":"https://www.muse.ai/thread/owned-thread/"}`)
+	if _, err := resolveMuseConversation("existing", "key-a"); err == nil {
+		t.Fatal("shared binding must be rejected")
+	}
+	for _, link := range []string{
+		"https://example.invalid/thread/abc", "http://muse.ai/thread/abc", "https://muse.ai/thread/new",
+		"https://muse.ai/thread/a%2Fb", "https://muse.ai/thread/abc?share=true", "https://muse.ai:443/thread/abc",
+	} {
+		if id := museThreadFromURL(link); id != "" {
+			t.Fatalf("accepted invalid conversation: %q", link)
+		}
+	}
 }
 
 func TestMuseVideoPluginConfigurationRejectsRemoteDestinations(t *testing.T) {

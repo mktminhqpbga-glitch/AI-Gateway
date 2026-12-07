@@ -1,598 +1,723 @@
-type MediaKind = "image" | "video" | "voice";
-type OutputKind = "image" | "video" | "audio";
-type SavedTask = { jobId: string; kind: MediaKind };
-type Context = {
-  config: { apiKey?: string };
-  tool: { fetch: typeof fetch };
-  signal?: AbortSignal;
-  saveTaskData?: (data: SavedTask) => Promise<void>;
-};
-type ImageInput =
-  | { type: "url"; url: string; mimeType?: string }
-  | { type: "base64"; data: string; mimeType: string }
-  | { type: "binary"; data: Uint8Array; mimeType: string };
-type ImageRequest = {
-  model: string; prompt: string; n?: number; images?: ImageInput[]; mask?: unknown;
-  ratio?: string; size?: string; quality?: string; outputFormat?: string;
+// Toonflow 2.0 — import this file as a custom media provider.
+type Kind = 'image' | 'video' | 'voice';
+
+type Reference =
+  | { type: 'binary'; data: Uint8Array; mimeType: string }
+  | { type: 'base64'; data: string; mimeType: string }
+  | { type: 'url'; url: string };
+
+type Request = {
+  model: string;
+  prompt: string;
+  images?: Reference[];
+  mask?: Reference;
+  n?: number;
+  ratio?: string;
+  size?: string;
+  quality?: string;
+  outputFormat?: string;
+  duration?: number;
+  resolution?: string;
+  firstFrame?: Reference;
+  lastFrame?: Reference;
+  videos?: Reference[];
+  audios?: Reference[];
+  generateAudio?: boolean;
+  watermark?: boolean;
   other?: Record<string, unknown>;
 };
-type VideoRequest = {
-  model: string; prompt: string; mode?: unknown; images?: ImageInput[]; videos?: unknown[];
-  audios?: unknown[]; firstFrame?: unknown; lastFrame?: unknown; duration?: number;
-  ratio?: string; resolution?: string; generateAudio?: boolean; watermark?: boolean;
-  other?: Record<string, unknown>;
-};
+
 type AudioRequest = {
-  model: string; text?: string; prompt?: string; voice?: string;
-  format?: string; speed?: number; volume?: number; pitch?: number;
-  emotion?: string; language?: string; sampleRate?: number; bitrateKbps?: number;
-  images?: ImageInput[]; audios?: unknown[];
-};
-type Asset = { type: "binary"; mediaType: OutputKind; data: Uint8Array; mimeType: string };
-type MediaItem = { media_id?: unknown };
-type Job = {
-  type?: MediaKind; status?: string; archive_expired?: boolean;
-  output?: MediaItem & { data?: MediaItem[] };
+  model: string;
+  text?: string;
+  prompt?: string;
+  voice?: string;
+  format?: string;
+  speed?: number;
+  volume?: number;
+  pitch?: number;
+  emotion?: string;
+  language?: string;
+  sampleRate?: number;
+  bitrateKbps?: number;
+  images?: Reference[];
+  audios?: Reference[];
 };
 
-const base = "http://127.0.0.1:8317";
-const idPattern = /^[a-f0-9]{32}$/;
-const terminal = ["failed", "canceled", "cancelled"];
+type Ticket = { gateway: string; jobId: string; kind: Kind };
+type Context = {
+  config: Record<string, unknown>;
+  signal?: AbortSignal;
+  tool: { fetch: typeof fetch };
+  saveTaskData?: (ticket: Ticket) => Promise<void>;
+};
 
-function signalFor(context: Context): AbortSignal {
-  const timeout = AbortSignal.timeout(10 * 60 * 1000);
-  return context.signal ? AbortSignal.any([timeout, context.signal]) : timeout;
+type Model = {
+  id: string;
+  type: Kind;
+  provider?: string;
+  default?: boolean;
+  tenant_generation_available?: boolean;
+  reference_upload_available?: boolean;
+};
+
+function isVertexVideo(model: Model) {
+  return model.type === 'video' && (model.provider === 'vertex' || model.provider === 'google');
 }
 
-async function gatewayFetch(context: Context, path: string, signal: AbortSignal, body?: object, contentType = "application/json"): Promise<Response> {
-  const key = context.config.apiKey?.trim();
-  if (!key) throw new Error("请填写 AI-Gateway 客户 API Key。");
-  const headers: Record<string, string> = { Authorization: "Bearer " + key };
-  if (body) {
-    headers["Content-Type"] = contentType;
-    headers["Idempotency-Key"] = "toonflow-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+type Job = {
+  status: string;
+  archive_expired?: boolean;
+  output?: { media_id?: string; data?: { media_id?: string }[] };
+};
+
+const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
+const mediaExtensions: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'video/mp4': 'mp4',
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/flac': 'flac',
+  'audio/ogg': 'opus',
+  'audio/opus': 'opus',
+};
+const mediaIdPattern = /^[a-f0-9]{32}$/;
+const maxReferenceBytes = 20_000_000;
+const maxDownloadBytes = 100_000_000;
+const activeJobStates = new Set(['queued', 'dispatching', 'running', 'resuming']);
+
+function setting(config: Context['config'], name: string) {
+  const value = config[name];
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function gatewayUrl(config: Context['config']) {
+  let url: URL;
+  try {
+    url = new URL(setting(config, 'gatewayUrl'));
+  } catch {
+    throw new Error('Nhập địa chỉ AI-Gateway hợp lệ trong cấu hình nhà cung cấp.');
   }
-  signal.throwIfAborted();
-  const response = await context.tool.fetch(base + path, {
-    method: body ? "POST" : "GET",
-    headers,
-    body: body instanceof Blob ? body : body ? JSON.stringify(body) : undefined,
-    signal,
-    redirect: "error",
-  });
-  if (response.status === 401 || response.status === 403) throw new Error("客户密钥无效，或未获得该模型的权限。");
-  if (response.status === 501) {
-    const failure = await response.json().catch(() => null) as { error?: { code?: string } } | null;
-    if (failure?.error?.code === "upstream_adapter_not_verified") {
-      throw new Error("AI-Gateway chưa hỗ trợ tác vụ này cho model đã chọn. Với video, hãy chọn Grok Imagine Video đã được cấp quyền. Yêu cầu chưa được gửi tới nhà cung cấp.");
+  if (
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(
+      'Địa chỉ AI-Gateway phải dùng HTTP(S) và không chứa thông tin đăng nhập, query hoặc fragment.'
+    );
+  }
+  url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/v1(?:\/tenant)?$/, '') + '/v1/tenant';
+  return url.href;
+}
+
+class GatewayError extends Error {
+  constructor(readonly status: number) {
+    const hint = (
+      {
+        401: 'Kiểm tra khóa khách hàng agw_ trong AI-Gateway.',
+        403: 'Kiểm tra quyền của khóa đối với model.',
+        404: 'Kiểm tra địa chỉ, model hoặc thời hạn lưu tác vụ.',
+        409: 'Kiểm tra yêu cầu trùng hoặc trạng thái hiện tại trong Kho tác vụ.',
+        429: 'Kiểm tra hạn mức hoặc tốc độ của khóa khách hàng.',
+        501: 'Route media chưa có adapter được xác minh.',
+      } as Record<number, string>
+    )[status];
+    super('AI-Gateway HTTP ' + status + '.' + (hint ? ' ' + hint : ''));
+  }
+}
+
+function createClient(context: Context) {
+  const gateway = gatewayUrl(context.config);
+  const key = setting(context.config, 'apiKey');
+  if (!/^agw_[A-Za-z0-9_-]+$/.test(key)) {
+    throw new Error('Nhập khóa khách hàng agw_ từ mục Khách hàng & API của AI-Gateway.');
+  }
+
+  async function request(path: string, init: RequestInit = {}) {
+    const timeout = AbortSignal.timeout(30_000);
+    const response = await context.tool.fetch(gateway + path, {
+      ...init,
+      headers: { ...init.headers, Authorization: 'Bearer ' + key },
+      signal: context.signal ? AbortSignal.any([context.signal, timeout]) : timeout,
+      redirect: 'error',
+    });
+    if (!response.ok) {
+      throw new GatewayError(response.status);
+    }
+    return response;
+  }
+
+  return { gateway, request };
+}
+
+type Client = ReturnType<typeof createClient>;
+
+async function selectModel(
+  client: Client,
+  config: Context['config'],
+  kind: Kind,
+  requested: string
+) {
+  const response: { data: Model[] } = await (await client.request('/models')).json();
+  if (!Array.isArray(response?.data))
+    throw new Error('AI-Gateway trả về danh sách model không hợp lệ.');
+  const veo = kind === 'video' && requested === 'video-veo';
+  const models = response.data.filter(
+    (model) =>
+      model?.type === kind &&
+      model.tenant_generation_available &&
+      typeof model.id === 'string' &&
+      (!veo || isVertexVideo(model))
+  );
+  const configured = setting(config, kind + 'Model');
+  let id = requested && requested !== kind + '-default' ? requested : configured;
+  if (veo) id = models.some((model) => model.id === configured) ? configured : '';
+  const selected = id
+    ? models.find((model) => model.id === id)
+    : (models.find((model) => model.default) ?? (models.length === 1 ? models[0] : undefined));
+
+  if (!selected) {
+    if (veo) {
+      throw new Error(
+        'Cấp quyền model Veo cho khóa này và đặt làm mặc định hoặc nhập ID route Veo trong cấu hình Toonflow.'
+      );
+    }
+    throw new Error(
+      id
+        ? 'Model ' + id + ' chưa được cấp quyền hoặc chưa bật tạo media cho khóa này.'
+        : 'Chọn model ' +
+            kind +
+            ' trong cấu hình Toonflow hoặc đặt model mặc định cho khóa ở AI-Gateway.'
+    );
+  }
+  return selected;
+}
+
+function referenceFile(input: Reference) {
+  let mimeType: string;
+  let bytes: Uint8Array<ArrayBuffer>;
+  if (input.type === 'binary') {
+    if (input.data.byteLength > maxReferenceBytes)
+      throw new Error('Ảnh tham chiếu vượt quá 20 MB.');
+    mimeType = input.mimeType;
+    bytes = new Uint8Array(input.data);
+  } else {
+    const source = input.type === 'url' ? input.url : input.data;
+    const dataUrl = /^data:([^;,]+);base64,/.exec(source);
+    if (input.type === 'url' && !dataUrl) {
+      throw new Error('Ảnh URL cần được tải vào dự án Toonflow trước khi dùng làm tham chiếu.');
+    }
+    mimeType = dataUrl?.[1] ?? (input.type === 'base64' ? input.mimeType : '');
+    const encoded = dataUrl ? source.slice(dataUrl[0].length) : source;
+    if (encoded.length > Math.ceil(maxReferenceBytes / 3) * 4) {
+      throw new Error('Ảnh tham chiếu vượt quá 20 MB.');
+    }
+    try {
+      bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+    } catch {
+      throw new Error('Dữ liệu ảnh tham chiếu không phải Base64 hợp lệ.');
     }
   }
-  if (response.status === 429) throw new Error("已达到请求频率或额度限制。");
-  if (response.status === 400) {
-    const failure = await response.json().catch(() => null) as { error?: { message?: unknown } } | null;
-    if (typeof failure?.error?.message === "string") throw new Error(failure.error.message);
+  if (!imageTypes.includes(mimeType) || !bytes.byteLength) {
+    throw new Error('AI-Gateway nhận ảnh tham chiếu PNG, JPEG hoặc WebP.');
   }
-  if (!response.ok) throw new Error("AI-Gateway 请求失败（HTTP " + response.status + "）。");
-  return response;
+  return { mimeType, bytes };
 }
 
-function wait(signal: AbortSignal): Promise<void> {
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const abort = () => {
+function nonce() {
+  return (
+    Date.now().toString(36) +
+    '-' +
+    Math.random().toString(36).slice(2) +
+    '-' +
+    Math.random().toString(36).slice(2)
+  );
+}
+
+async function uploadReferences(client: Client, model: Model, images: Reference[]) {
+  if (!images.length) return [];
+  if (!model.reference_upload_available) {
+    throw new Error('Model đã chọn chưa hỗ trợ ảnh tham chiếu trên AI-Gateway.');
+  }
+  if (images.length > 7) throw new Error('Dùng tối đa 7 ảnh tham chiếu.');
+  if (isVertexVideo(model) && images.length > 1) {
+    throw new Error('Veo nhận tối đa một ảnh khung đầu PNG hoặc JPEG.');
+  }
+  const files = images.map(referenceFile);
+  if (isVertexVideo(model) && files.some((file) => file.mimeType === 'image/webp')) {
+    throw new Error('Veo nhận ảnh khung đầu định dạng PNG hoặc JPEG.');
+  }
+  if (files.reduce((total, file) => total + file.bytes.byteLength, 0) > maxReferenceBytes) {
+    throw new Error('Tổng dung lượng ảnh tham chiếu vượt quá 20 MB.');
+  }
+
+  const ids: string[] = [];
+  for (const file of files) {
+    // Toonflow injects Blob in the provider VM. Build the single multipart field without FormData.
+    const boundary = 'toonflow-' + nonce();
+    const header =
+      '--' +
+      boundary +
+      '\r\nContent-Disposition: form-data; name="file"; filename="reference.' +
+      mediaExtensions[file.mimeType] +
+      '"\r\nContent-Type: ' +
+      file.mimeType +
+      '\r\n\r\n';
+    const body = new Blob([header, file.bytes, '\r\n--' + boundary + '--\r\n']);
+    const result = await (
+      await client.request('/media', {
+        method: 'POST',
+        headers: { 'Content-Type': 'multipart/form-data; boundary=' + boundary },
+        body,
+      })
+    ).json();
+    if (typeof result?.id !== 'string' || !mediaIdPattern.test(result.id)) {
+      throw new Error('AI-Gateway không trả về mã ảnh tham chiếu hợp lệ.');
+    }
+    ids.push(result.id);
+  }
+  return ids;
+}
+
+function delay(milliseconds: number, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
       clearTimeout(timer);
-      reject(signal.reason);
+      reject(signal?.reason);
     };
     const timer = setTimeout(() => {
-      signal.removeEventListener("abort", abort);
+      signal?.removeEventListener('abort', onAbort);
       resolve();
-    }, 2000);
-    signal.addEventListener("abort", abort, { once: true });
+    }, milliseconds);
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 
-async function readAsset(context: Context, item: MediaItem, kind: MediaKind, signal: AbortSignal): Promise<Asset> {
-  if (typeof item.media_id !== "string" || !idPattern.test(item.media_id)) {
-    throw new Error("AI-Gateway 未返回有效的媒体文件编号。");
-  }
-  const res = await gatewayFetch(context, "/v1/tenant/media/" + item.media_id, signal);
-  const mimeType = (res.headers.get("content-type") ?? "").split(";")[0].trim();
-  const outputKind: OutputKind = kind === "voice" ? "audio" : kind;
-  if (!mimeType.startsWith(outputKind + "/")) throw new Error("AI-Gateway trả về loại tệp âm thanh hoặc video không phù hợp.");
-  const data = new Uint8Array(await res.arrayBuffer());
-  if (data.length === 0) throw new Error("AI-Gateway 返回了空文件。");
-  return { type: "binary", mediaType: outputKind, data, mimeType };
+function taskFailed(message: string) {
+  return Object.assign(new Error(message), { code: 'MEDIA_TASK_FAILED' });
 }
 
-async function finish(context: Context, task: SavedTask, signal: AbortSignal): Promise<Asset[]> {
-  for (;;) {
-    const res = await gatewayFetch(context, "/v1/tenant/jobs/" + task.jobId, signal);
-    const job = await res.json() as Job;
-    if (job.type !== task.kind) throw new Error("Tác vụ trả về không đúng loại phương tiện.");
-    if (job.archive_expired || terminal.includes(job.status ?? "")) {
-      throw Object.assign(new Error("AI-Gateway 任务失败、已取消或结果已过期。"), { code: "MEDIA_TASK_FAILED" });
-    }
-    if (job.status === "completed") {
-      const items = task.kind === "image" ? job.output?.data : job.output ? [job.output] : undefined;
-      if (!Array.isArray(items) || items.length === 0) throw new Error("AI-Gateway 未返回可下载的媒体。");
-      const assets: Asset[] = [];
-      for (const item of items) assets.push(await readAsset(context, item, task.kind, signal));
-      return assets;
-    }
-    if (!["queued", "running", "resuming"].includes(job.status ?? "")) {
-      throw new Error("任务状态待确认，请在 AI-Gateway 检查原任务。");
-    }
-    await wait(signal);
+async function download(client: Client, kind: Kind, id: string) {
+  const response = await client.request('/media/' + id);
+  const mimeType = response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() ?? '';
+  const supported =
+    kind === 'video'
+      ? mimeType === 'video/mp4'
+      : kind === 'voice'
+        ? Object.hasOwn(mediaExtensions, mimeType) && mimeType.startsWith('audio/')
+        : imageTypes.includes(mimeType);
+  if (!supported) {
+    await response.body?.cancel();
+    throw new Error('AI-Gateway trả về định dạng media khác với loại tác vụ.');
   }
-}
+  if (!response.body || Number(response.headers.get('Content-Length')) > maxDownloadBytes) {
+    await response.body?.cancel();
+    throw new Error('Kết quả media trống hoặc vượt quá 100 MB.');
+  }
 
-const maxReferenceBytes = 20_000_000;
-
-// Lỗi kiểm tra tham số xảy ra trước mọi POST tạo video: không cần đối soát phí.
-function rejectedBeforeSubmission(message: string): Error {
-  return Object.assign(new Error(message), { code: "MEDIA_TASK_FAILED" });
-}
-
-async function loadReference(context: Context, image: ImageInput, signal: AbortSignal, remaining: number): Promise<Blob> {
-  signal.throwIfAborted();
-  if (image.type === "binary") {
-    if (image.data.byteLength === 0 || image.data.byteLength > remaining) throw new Error("Ảnh tham chiếu rỗng hoặc vượt giới hạn 20 MB.");
-    return new Blob([new Uint8Array(image.data)]);
-  }
-  if (image.type === "base64" || (image.type === "url" && image.url.startsWith("data:"))) {
-    const encoded = image.type === "base64" ? image.data : /^data:image\/[a-z0-9.+-]+;base64,(.*)$/is.exec(image.url)?.[1];
-    if (!encoded || encoded.length > Math.ceil(remaining / 3) * 4) throw new Error("Ảnh tham chiếu không hợp lệ hoặc vượt giới hạn 20 MB.");
-    const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
-    if (bytes.length === 0 || bytes.length > remaining) throw new Error("Ảnh tham chiếu rỗng hoặc vượt giới hạn 20 MB.");
-    return new Blob([bytes]);
-  }
-  const url = new URL(image.url);
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
-    throw new Error("Địa chỉ ảnh tham chiếu phải là HTTP hoặc HTTPS.");
-  }
-  const response = await context.tool.fetch(url.href, { signal, redirect: "error" });
-  if (!response.ok || !response.body) throw new Error("Không tải được ảnh tham chiếu.");
   const reader = response.body.getReader();
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  const chunks: Uint8Array[] = [];
   let size = 0;
   try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      size += chunk.value.byteLength;
-      if (size > remaining) {
-        await reader.cancel();
-        throw new Error("Tổng ảnh tham chiếu vượt giới hạn 20 MB.");
-      }
-      chunks.push(new Uint8Array(chunk.value));
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxDownloadBytes) throw new Error('Kết quả media vượt quá 100 MB.');
+      chunks.push(value);
     }
   } finally {
-    reader.releaseLock();
+    await reader.cancel().catch(() => {});
   }
-  if (size === 0) throw new Error("Ảnh tham chiếu rỗng.");
-  return new Blob(chunks);
+  if (!size) throw new Error('AI-Gateway trả về tệp media trống.');
+  const data = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    data.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return {
+    type: 'binary' as const,
+    mediaType: kind === 'voice' ? 'audio' : kind,
+    mimeType,
+    data,
+    name: id + '.' + mediaExtensions[mimeType],
+  };
 }
 
-async function uploadReferences(context: Context, model: string, kind: MediaKind, images: ImageInput[], signal: AbortSignal): Promise<string[]> {
-  if (images.length > 20) throw new Error("AI-Gateway nhận tối đa 20 ảnh tham chiếu.");
-  const capabilities = await gatewayFetch(context, "/v1/tenant/capabilities", signal);
-  const available = await capabilities.json() as { data?: { model: string; type: string; edit: boolean; generate?: boolean; references?: boolean }[] };
-  if (!available.data?.some((entry) => entry.model === model && entry.type === kind &&
-      (kind === "image" ? entry.edit : entry.generate && entry.references))) {
-    throw new Error("Model này chưa được cấp quyền hoặc chưa hỗ trợ ảnh tham chiếu cho tác vụ đã chọn.");
-  }
-
-  const references: string[] = [];
-  let remaining = maxReferenceBytes;
-  for (const image of images) {
-    const file = await loadReference(context, image, signal, remaining);
-    remaining -= file.size;
-    const boundary = "toonflow-" + Date.now() + "-" + Math.random().toString(36).slice(2);
-    const multipart = new Blob([
-      "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"reference\"\r\nContent-Type: application/octet-stream\r\n\r\n",
-      file,
-      "\r\n--" + boundary + "--\r\n",
-    ]);
-    const response = await gatewayFetch(context, "/v1/tenant/media", signal, multipart, "multipart/form-data; boundary=" + boundary);
-    const uploaded = await response.json() as { id?: unknown };
-    if (typeof uploaded.id !== "string" || !idPattern.test(uploaded.id)) {
-      throw new Error("AI-Gateway không trả về mã ảnh tham chiếu hợp lệ.");
+async function waitForJob(client: Client, ticket: Ticket, signal?: AbortSignal) {
+  const deadline = Date.now() + 12 * 60_000;
+  while (Date.now() < deadline) {
+    signal?.throwIfAborted();
+    const job: Job = await (await client.request('/jobs/' + ticket.jobId)).json();
+    if (
+      job?.archive_expired ||
+      ['failed', 'cancelled', 'settled_no_result'].includes(job?.status)
+    ) {
+      throw taskFailed(
+        'Tác vụ ' +
+          ticket.jobId +
+          ' không còn kết quả khả dụng. Kiểm tra Kho tác vụ của AI-Gateway.'
+      );
     }
-    references.push(uploaded.id);
+    if (job?.status === 'completed') {
+      const ids =
+        ticket.kind === 'video' || ticket.kind === 'voice'
+          ? [job.output?.media_id]
+          : Array.isArray(job.output?.data)
+            ? job.output.data.map((item) => item?.media_id)
+            : [];
+      if (!ids.length || ids.some((id) => typeof id !== 'string' || !mediaIdPattern.test(id))) {
+        throw new Error('Tác vụ đã hoàn tất nhưng AI-Gateway không trả về mã media hợp lệ.');
+      }
+      const results = [];
+      for (const id of ids) results.push(await download(client, ticket.kind, id!));
+      return results;
+    }
+    if (!activeJobStates.has(job?.status)) {
+      throw new Error(
+        'Chưa xác định được trạng thái tác vụ ' +
+          ticket.jobId +
+          '. Kiểm tra Kho tác vụ trước khi gửi lại.'
+      );
+    }
+    await delay(2500, signal);
   }
-  return references;
+  throw new Error(
+    'Hết thời gian chờ tác vụ ' + ticket.jobId + '. Có thể khôi phục để kiểm tra lại.'
+  );
 }
 
-async function generate(context: Context, model: string, prompt: string, kind: MediaKind, fields: object, images: ImageInput[] = []): Promise<Asset[]> {
-  if (!model?.trim() || !prompt?.trim()) throw new Error("请选择模型并填写提示词。");
-  const signal = signalFor(context);
-  const references = images.length ? await uploadReferences(context, model, kind, images, signal) : undefined;
-  const action = references && kind === "image" ? "edit" : "generate";
-  const res = await gatewayFetch(context, "/v1/tenant/models/" + encodeURIComponent(model) + "/" + kind + "/" + action,
-    signal, { prompt, ...fields, references });
-  const receipt = await res.json() as { job_id?: unknown };
-  if (typeof receipt.job_id !== "string" || !idPattern.test(receipt.job_id)) {
-    throw new Error("AI-Gateway 未返回有效任务编号。请确认原请求状态再重试。");
+async function generate(context: Context, kind: Kind, request: Request) {
+  const prompt = request.prompt?.trim();
+  if (!prompt) throw new Error('Nhập mô tả trước khi tạo ảnh hoặc video.');
+  if (
+    request.mask ||
+    request.firstFrame ||
+    request.lastFrame ||
+    request.videos?.length ||
+    request.audios?.length
+  ) {
+    throw new Error(
+      'Plugin hỗ trợ ảnh tham chiếu; chế độ mask, khung đầu/cuối, video và âm thanh tham chiếu chưa khả dụng.'
+    );
   }
-  const task = { jobId: receipt.job_id, kind };
-  await context.saveTaskData?.(task);
-  return finish(context, task, signal);
+  if (request.generateAudio === true || request.watermark === true) {
+    throw new Error('Plugin chưa hỗ trợ yêu cầu tạo tiếng hoặc thêm watermark.');
+  }
+  if (request.n !== undefined && (kind !== 'image' || request.n !== 1)) {
+    throw taskFailed('Mỗi yêu cầu chỉ hỗ trợ tạo một ảnh.');
+  }
+  if (request.other && Object.keys(request.other).some((name) =>
+      !['museConversation', 'museSeconds', 'museAspectRatio', 'museResolution', 'quality'].includes(name))) {
+    throw taskFailed('Plugin chưa hỗ trợ tham số tùy chỉnh đã chọn.');
+  }
+  if (kind === 'video' && request.other?.museSeconds !== undefined) {
+    const seconds = Number(request.other.museSeconds);
+    if (!Number.isInteger(seconds) || seconds < 1 || seconds > 10) {
+      throw taskFailed(seconds === 0
+        ? 'Thời lượng đang ở 0 giây (chưa tạo video). Chọn từ 1 đến 10 giây.'
+        : 'Muse Video chỉ hỗ trợ mỗi đoạn từ 1 đến 10 giây.');
+    }
+  }
+
+  const client = createClient(context);
+  const model = await selectModel(client, context.config, kind, request.model);
+  if (kind === 'video' && model.provider !== 'muse-web' && request.other &&
+      Object.keys(request.other).some((name) => name.startsWith('muse'))) {
+    throw taskFailed('Các tùy chọn Muse chỉ áp dụng cho model Muse Video.');
+  }
+  const references = await uploadReferences(client, model, request.images ?? []);
+  const action = kind === 'image' && references.length ? 'edit' : 'generate';
+  const body: Record<string, unknown> = { prompt };
+  if (references.length) body.references = references;
+  if (request.ratio) body.aspect_ratio = request.ratio;
+  if (kind === 'image') {
+    if (request.n !== undefined) body.n = request.n;
+    if (request.size && request.size !== 'auto') body.size = request.size;
+    if (request.other?.quality || request.quality) {
+      const quality = String(request.other?.quality || request.quality).trim();
+      if (!['auto', 'default', 'low', 'medium', 'high'].includes(quality)) {
+        throw taskFailed('Mức chất lượng ảnh không hợp lệ.');
+      }
+      if (quality !== 'auto' && quality !== 'default') body.quality = quality;
+    }
+    if (request.outputFormat) body.output_format = request.outputFormat;
+  } else {
+    if (request.duration !== undefined) body.seconds = request.duration;
+    if (request.resolution) body.resolution = request.resolution;
+    if (model.provider === 'muse-web') {
+      const customSeconds = request.other?.museSeconds;
+      const seconds = customSeconds !== undefined ? Number(customSeconds) : request.duration;
+      if (seconds !== undefined && (!Number.isInteger(seconds) || seconds < 1 || seconds > 10)) {
+        throw taskFailed(seconds === 0
+          ? 'Thời lượng đang ở 0 giây (chưa tạo video). Chọn từ 1 đến 10 giây.'
+          : 'Muse Video chỉ hỗ trợ mỗi đoạn từ 1 đến 10 giây.');
+      }
+      if (seconds !== undefined) body.seconds = seconds;
+      const aspect = request.other?.museAspectRatio;
+      if (typeof aspect === 'string' && aspect.trim()) body.aspect_ratio = aspect.trim();
+      const resolution = request.other?.museResolution;
+      if (typeof resolution === 'string' && resolution.trim()) body.resolution = resolution.trim();
+      const override = request.other?.museConversation;
+      const mode =
+        override === 'new' || override === 'existing'
+          ? override
+          : setting(context.config, 'museConversation');
+      // Omission is the default new-conversation mode, including on older Gateways.
+      if (mode === 'existing') body.muse_conversation = 'existing';
+    }
+  }
+
+  let receipt: { job_id?: string };
+  try {
+    receipt = await (
+      await client.request('/models/' + encodeURIComponent(model.id) + '/' + kind + '/' + action, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'toonflow-' + nonce() },
+        body: JSON.stringify(body),
+      })
+    ).json();
+  } catch (error) {
+    if (
+      error instanceof GatewayError &&
+      error.status === 403 &&
+      body.muse_conversation === 'existing'
+    ) {
+      throw new Error(
+        'Không mở được cuộc trò chuyện Muse đã gán. Kiểm tra quyền model và cấu hình Muse cho ID khóa này trên AI-Gateway.',
+        { cause: error }
+      );
+    }
+    if (
+      error instanceof GatewayError &&
+      (error.status === 501 || (error.status < 500 && error.status !== 408))
+    ) {
+      throw error;
+    }
+    throw new Error(
+      'Không xác nhận được AI-Gateway đã nhận tác vụ. Kiểm tra Kho tác vụ trước khi gửi lại.',
+      { cause: error }
+    );
+  }
+  if (typeof receipt?.job_id !== 'string' || !mediaIdPattern.test(receipt.job_id)) {
+    throw new Error(
+      'AI-Gateway không trả về mã tác vụ hợp lệ. Kiểm tra Kho tác vụ trước khi gửi lại.'
+    );
+  }
+  const ticket = { gateway: client.gateway, jobId: receipt.job_id, kind };
+  await context.saveTaskData?.(ticket);
+  return waitForJob(client, ticket, context.signal);
+}
+
+async function generateVoice(context: Context, request: AudioRequest) {
+  if (request.model === 'voice-chua-co-model-duoc-xac-minh') {
+    throw taskFailed('Voice/Audio chưa được cấu hình. Chưa có tác vụ nào được gửi.');
+  }
+  const input = (request.text ?? request.prompt ?? '').trim();
+  if (!input || input.length > 60_000) {
+    throw taskFailed('Voice TTS cần nội dung từ 1 đến 60.000 ký tự.');
+  }
+  if (
+    request.images?.length || request.audios?.length ||
+    request.speed !== undefined || request.volume !== undefined ||
+    request.pitch !== undefined || request.emotion || request.language ||
+    request.sampleRate !== undefined || request.bitrateKbps !== undefined
+  ) {
+    throw taskFailed('TTS chưa hỗ trợ nhạc, âm thanh tham chiếu hoặc tùy chỉnh giọng nâng cao.');
+  }
+  const format = (request.format ?? 'mp3').trim().toLowerCase();
+  if (!['mp3', 'wav', 'flac', 'opus'].includes(format)) {
+    throw taskFailed('Định dạng TTS phải là mp3, wav, flac hoặc opus.');
+  }
+  const client = createClient(context);
+  const response: { data?: { model: string; type: string; generate: boolean }[] } =
+    await (await client.request('/capabilities')).json();
+  if (!response.data?.some((item) =>
+      item.model === request.model && item.type === 'voice' && item.generate === true)) {
+    throw taskFailed('Chưa có quyền dùng model Voice TTS được xác minh. Không gửi tác vụ.');
+  }
+  const body: Record<string, string> = {
+    prompt: input,
+    input,
+    task: 'tts',
+    response_format: format,
+  };
+  if (request.voice?.trim()) body.voice = request.voice.trim();
+  let receipt: { job_id?: string };
+  try {
+    receipt = await (await client.request(
+      '/models/' + encodeURIComponent(request.model) + '/voice/generate',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'toonflow-' + nonce() },
+        body: JSON.stringify(body),
+      }
+    )).json();
+  } catch (error) {
+    if (error instanceof GatewayError && error.status < 500 && error.status !== 408) throw error;
+    throw new Error('Chưa xác nhận được trạng thái tạo Voice. Kiểm tra Kho tác vụ trước khi gửi lại.', { cause: error });
+  }
+  if (typeof receipt?.job_id !== 'string' || !mediaIdPattern.test(receipt.job_id)) {
+    throw new Error('Không nhận được ID tác vụ Voice. Kiểm tra Kho tác vụ trước khi gửi lại.');
+  }
+  const ticket: Ticket = { gateway: client.gateway, jobId: receipt.job_id, kind: 'voice' };
+  await context.saveTaskData?.(ticket);
+  return waitForJob(client, ticket, context.signal);
 }
 
 export default {
-  id: "aiGateway",
-  label: "AI-Gateway",
-  version: "2.0.5",
-  apiUrl: "http://127.0.0.1:8317/v1",
-  modelsUrl: "http://127.0.0.1:8317/v1/tenant/models?available=true",
-  protocol: "openai-completions",
-  readme: "Dùng API key khách hàng được cấp quyền cho các model cần dùng. Sau khi lưu khóa, tải danh sách model. Hỗ trợ ảnh, video và kiến trúc tạo giọng nói Voice/Audio. Mục Voice/Audio đang ở trạng thái CHƯA KÍCH HOẠT vì CLI chưa có model TTS đã xác minh hoặc được cấp quyền. Không tạo nhạc hay giọng nói bằng model khác để thay thế.",
-  rules: [{ type: "input", field: "apiKey", title: "API key khách hàng", value: "", props: { type: "password", autocomplete: "off" } }],
+  id: 'aiGateway',
+  label: 'AI-Gateway',
+  version: '2.2.1',
+  readme:
+    'Kết nối ảnh, video và Voice TTS từ AI-Gateway bằng khóa khách hàng agw_. Voice chỉ gửi khi backend xác minh quyền và adapter TTS; tạo nhạc hiện chưa khả dụng.',
+  rules: [
+    {
+      type: 'input',
+      field: 'gatewayUrl',
+      title: 'Địa chỉ AI-Gateway',
+      value: 'http://127.0.0.1:8317',
+      props: { placeholder: 'https://gateway.example.com' },
+      validate: [{ required: true, message: 'Nhập địa chỉ AI-Gateway' }],
+    },
+    {
+      type: 'input',
+      field: 'apiKey',
+      title: 'Khóa khách hàng AI-Gateway',
+      value: '',
+      props: { type: 'password', showPassword: true, autocomplete: 'off', placeholder: 'agw_…' },
+      validate: [{ required: true, message: 'Nhập khóa khách hàng agw_' }],
+    },
+    {
+      type: 'input',
+      field: 'imageModel',
+      title: 'ID model ảnh',
+      value: '',
+      props: { placeholder: 'Để trống để dùng model mặc định' },
+    },
+    {
+      type: 'input',
+      field: 'videoModel',
+      title: 'ID model video',
+      value: '',
+      props: { placeholder: 'Để trống để dùng model mặc định' },
+    },
+    {
+      type: 'input',
+      field: 'voiceModel',
+      title: 'ID route Voice TTS đã xác minh',
+      value: '',
+      props: { placeholder: 'Nhập route Voice đã được cấp trong Khách hàng & API' },
+    },
+    {
+      type: 'select',
+      field: 'museConversation',
+      title: 'Mặc định cho cuộc trò chuyện Muse',
+      value: 'new',
+      options: [
+        { label: 'Tạo cuộc trò chuyện mới', value: 'new' },
+        { label: 'Dùng cuộc trò chuyện có sẵn', value: 'existing' },
+      ],
+    },
+  ],
   models: [
     {
-      "id": "cli-image-gpt-image-2-5-flare",
-      "label": "cli-image-gpt-image-2-5-flare",
-      "type": "image",
-      "rules": [
-        {
-          "field": "quality",
-          "options": [
-            {
-              "label": "Mặc định",
-              "value": ""
-            },
-            {
-              "label": "low",
-              "value": "low"
-            },
-            {
-              "label": "medium",
-              "value": "medium"
-            },
-            {
-              "label": "high",
-              "value": "high"
-            }
-          ],
-          "title": "Chất lượng ảnh",
-          "type": "select",
-          "value": ""
-        }
-      ],
-      "imageSizes": [
-        "1024x1024",
-        "1536x1024",
-        "1024x1536"
-      ],
-      "imageRatios": [
-        "1:1",
-        "3:2",
-        "2:3"
-      ],
-      "default": true,
-      "object": "model",
-      "price_credits": 1,
-      "pricing_unit": "request",
-      "provider": "openai",
-      "reference_upload_available": true,
-      "tenant_generation_available": true,
-      "mode": [
-        "text",
-        "singleImage",
-        "multiReference"
-      ]
+      id: 'image-default',
+      label: 'AI-Gateway · Ảnh',
+      type: 'image',
+      imageSizes: ['auto'],
+      mode: ['text', 'singleImage', 'multiReference'],
     },
     {
-      "id": "cli-text-gpt-6-sol",
-      "label": "cli-text-gpt-6-sol",
-      "type": "text",
-      "default": true,
-      "object": "model",
-      "price_credits": 1,
-      "pricing_unit": "request",
-      "provider": "openai",
-      "reference_upload_available": false,
-      "tenant_generation_available": true
+      id: 'video-veo',
+      label: 'AI-Gateway · Google Veo',
+      type: 'video',
+      mode: ['text', ['imageReference:1']],
+      durationResolutionMap: [
+        { duration: [4, 6, 8], resolution: ['720p'], ratio: ['16:9', '9:16'] },
+        { duration: [8], resolution: ['1080p'], ratio: ['16:9', '9:16'] },
+      ],
     },
     {
-      "id": "cli-video-muse-web-video",
-      "label": "cli-video-muse-web-video",
-      "type": "video",
-      "rules": [
+      id: 'video-default',
+      label: 'AI-Gateway · Video',
+      type: 'video',
+      mode: ['text', ['imageReference:7']],
+      rules: [
         {
-          "field": "museAspectRatio",
-          "options": [
-            {
-              "label": "Mặc định",
-              "value": ""
-            },
-            {
-              "label": "16:9",
-              "value": "16:9"
-            },
-            {
-              "label": "9:16",
-              "value": "9:16"
-            },
-            {
-              "label": "1:1",
-              "value": "1:1"
-            }
-          ],
-          "title": "Tỷ lệ yêu cầu trong prompt",
-          "type": "select",
-          "value": ""
+          type: 'inputNumber',
+          field: 'museSeconds',
+          title: 'Thời lượng Muse (0 = chưa tạo, 1–10 giây)',
+          value: 10,
+          props: { min: 0, max: 10, step: 1 },
         },
         {
-          "field": "museResolution",
-          "options": [
-            {
-              "label": "Mặc định",
-              "value": ""
-            },
-            {
-              "label": "480p",
-              "value": "480p"
-            },
-            {
-              "label": "720p",
-              "value": "720p"
-            },
-            {
-              "label": "1080p",
-              "value": "1080p"
-            }
+          type: 'select',
+          field: 'museConversation',
+          title: 'Cuộc trò chuyện Muse',
+          value: 'default',
+          options: [
+            { label: 'Dùng cấu hình nhà cung cấp', value: 'default' },
+            { label: 'Tạo cuộc trò chuyện mới', value: 'new' },
+            { label: 'Dùng cuộc trò chuyện có sẵn', value: 'existing' },
           ],
-          "title": "Độ phân giải yêu cầu trong prompt",
-          "type": "select",
-          "value": ""
         },
-        {
-          "field": "museSeconds",
-          "options": [
-            {
-              "label": "Mặc định",
-              "value": ""
-            },
-            {
-              "label": "1",
-              "value": "1"
-            },
-            {
-              "label": "2",
-              "value": "2"
-            },
-            {
-              "label": "3",
-              "value": "3"
-            },
-            {
-              "label": "4",
-              "value": "4"
-            },
-            {
-              "label": "5",
-              "value": "5"
-            },
-            {
-              "label": "6",
-              "value": "6"
-            },
-            {
-              "label": "7",
-              "value": "7"
-            },
-            {
-              "label": "8",
-              "value": "8"
-            },
-            {
-              "label": "9",
-              "value": "9"
-            },
-            {
-              "label": "10",
-              "value": "10"
-            },
-            {
-              "label": "11",
-              "value": "11"
-            },
-            {
-              "label": "12",
-              "value": "12"
-            },
-            {
-              "label": "13",
-              "value": "13"
-            },
-            {
-              "label": "14",
-              "value": "14"
-            },
-            {
-              "label": "15",
-              "value": "15"
-            }
-          ],
-          "title": "Thời lượng yêu cầu trong prompt (giây)",
-          "type": "select",
-          "value": ""
-        }
       ],
-      "durationResolutionMap": [
-        {
-          "duration": [],
-          "resolution": [],
-          "ratio": [
-            "16:9",
-            "9:16",
-            "1:1"
-          ]
-        }
-      ],
-      "default": true,
-      "object": "model",
-      "price_credits": 1,
-      "pricing_unit": "request",
-      "provider": "muse-web",
-      "reference_upload_available": true,
-      "tenant_generation_available": true,
-      "mode": [
-        "text",
-        "singleImage",
-        [
-          "imageReference:7"
-        ]
-      ]
     },
     {
-      "id": "voice-chua-co-model-duoc-xac-minh",
-      "label": "Voice / Audio — chưa có model TTS được xác minh",
-      "type": "audio",
-      "default": false,
-      "provider": "unconfigured",
-      "tenant_generation_available": false,
-      "reference_upload_available": false,
-      "disabled": true,
-      "description": "Chỉ là mục trạng thái, không phải model tạo âm thanh. Cần cấu hình nhà cung cấp TTS xAI và cấp quyền Voice trong Khách hàng & API; tạo nhạc AI chưa có adapter xác minh."
-    }
+      id: 'voice-default',
+      label: 'AI-Gateway · Voice TTS (cần route đã xác minh)',
+      type: 'audio',
+      mode: ['text'],
+      default: false,
+    },
+    {
+      id: 'voice-chua-co-model-duoc-xac-minh',
+      label: 'Voice / Audio — chưa có model TTS được xác minh',
+      type: 'audio',
+      disabled: true,
+      tenant_generation_available: false,
+      description: 'Mục trạng thái. Chỉ kích hoạt Voice với route TTS được xác minh; nhạc AI chưa hỗ trợ.',
+    },
   ],
-  async generateImage(this: Context, request: ImageRequest): Promise<Asset[]> {
-    if (request.mask) {
-      throw new Error("Tuyến khách hàng của AI-Gateway hỗ trợ ảnh tham chiếu nhưng chưa nhận mặt nạ.");
-    }
-    if (request.n != null && request.n !== 1) {
-      throw new Error("Hãy chọn tạo một ảnh mỗi lần để phù hợp với giới hạn của tài khoản khách hàng.");
-    }
-    const options = request.other ?? {};
-    if (Object.keys(options).some((field) => field !== "quality")) {
-      throw new Error("Plugin chưa hỗ trợ tham số ảnh tùy chỉnh của nhà cung cấp.");
-    }
-
-    const fields: Record<string, string | number> = { n: 1 };
-    const ratio = request.ratio?.trim().toLowerCase();
-    const size = request.size?.trim().toLowerCase().replace(/×/g, "x");
-    const quality = (String(options.quality ?? "").trim() || request.quality)?.trim().toLowerCase();
-    const format = request.outputFormat?.trim().toLowerCase();
-    if (ratio && ratio !== "auto" && ratio !== "default") {
-      if (!/^[1-9][0-9]*:[1-9][0-9]*$/.test(ratio)) throw new Error("Tỷ lệ ảnh không hợp lệ.");
-      fields.aspect_ratio = ratio;
-    }
-    if (size && size !== "auto" && size !== "default") {
-      if (size === "1k" || size === "2k") {
-        fields.resolution = size;
-      } else if (/^[1-9][0-9]{1,4}x[1-9][0-9]{1,4}$/.test(size)) {
-        fields.size = size;
-      } else {
-        throw new Error("Hãy chọn kích thước 1K, 2K hoặc nhập dạng chiều rộng x chiều cao.");
-      }
-    }
-    if (quality && quality !== "auto" && quality !== "default") {
-      if (!["low", "medium", "high"].includes(quality)) throw new Error("Mức chất lượng ảnh không hợp lệ.");
-      fields.quality = quality;
-    }
-    if (format && format !== "auto" && format !== "default") {
-      if (!["png", "jpeg", "jpg", "webp"].includes(format)) throw new Error("Định dạng ảnh không hợp lệ.");
-      fields.output_format = format === "jpg" ? "jpeg" : format;
-    }
-    return generate(this, request.model, request.prompt, "image", fields, request.images);
+  async generateImage(this: Context, request: Request) {
+    return generate(this, 'image', request);
   },
-  async generateVideo(this: Context, request: VideoRequest): Promise<Asset[]> {
-    const images: ImageInput[] = [
-      ...(request.firstFrame ? [request.firstFrame as ImageInput] : []),
-      ...(request.images ?? []),
-      ...(request.lastFrame ? [request.lastFrame as ImageInput] : []),
-    ];
-    // Mode được tự suy ra từ file thực tế; mode cũ trên canvas không còn ràng buộc.
-    const options = request.other ?? {};
-    const customFields = ["museAspectRatio", "museResolution", "museSeconds"];
-    if (request.videos?.length || request.audios?.length) {
-      throw rejectedBeforeSubmission("Muse Video hiện hỗ trợ văn bản và tối đa 7 ảnh. Video/âm thanh tham chiếu cần một model tương thích khác.");
-    }
-    if (request.generateAudio === true || request.watermark === true || Object.keys(options).some((field) => !customFields.includes(field))) {
-      throw rejectedBeforeSubmission("Tuyến video chưa hỗ trợ tùy chọn âm thanh, watermark hoặc tham số tùy chỉnh.");
-    }
-    if (images.length > 7) throw rejectedBeforeSubmission("Muse Video hiện chỉ nhận tối đa 7 ảnh tham chiếu; không ảnh nào bị tự động loại bỏ.");
-
-    const fields: Record<string, string> = {};
-    const museSeconds = String(options.museSeconds ?? "").trim();
-    const duration = museSeconds ? Number(museSeconds) : request.duration ?? 10;
-    if (!Number.isInteger(duration) || duration < 1 || duration > 10) {
-      throw rejectedBeforeSubmission(duration === 0
-        ? "Thanh kéo đang ở 0 giây (chưa tạo video). Hãy chọn từ 1 đến 10 giây trước khi gửi."
-        : "Muse Video được cấu hình tạo từng đoạn từ 1 đến 10 giây. Hãy kéo thanh thời lượng về tối đa 10 giây; yêu cầu chưa được gửi.");
-    }
-    fields.seconds = String(duration);
-
-    const ratios = ["1:1", "16:9", "9:16"];
-    const ratio = (String(options.museAspectRatio ?? "").trim() || request.ratio)?.trim().toLowerCase();
-    if (ratio && ratio !== "auto" && ratio !== "default") {
-      if (!ratios.includes(ratio)) throw rejectedBeforeSubmission("Muse Video chỉ hỗ trợ tỷ lệ 16:9, 9:16 hoặc 1:1.");
-      fields.aspect_ratio = ratio;
-    }
-
-    const resolution = (String(options.museResolution ?? "").trim() || request.resolution)
-      ?.trim().toLowerCase().replace(/\s/g, "").replace(/×/g, "x");
-    if (resolution && resolution !== "auto" && resolution !== "default") {
-      const dimensions = /^(\d{3,4})x(\d{3,4})$/.exec(resolution);
-      if (dimensions) {
-        const width = Number(dimensions[1]);
-        const height = Number(dimensions[2]);
-        const matchingRatio = ratios.find((item) => {
-          const [w, h] = item.split(":").map(Number);
-          return Math.abs(width * h / (height * w) - 1) < 0.01;
-        });
-        if (!matchingRatio || (fields.aspect_ratio && fields.aspect_ratio !== matchingRatio)) {
-        throw rejectedBeforeSubmission("Kích thước video không khớp với tỷ lệ khung hình đã chọn.");
-        }
-        fields.aspect_ratio ??= matchingRatio;
-        fields.resolution = Math.min(width, height) + "p";
-      } else {
-        const names: Record<string, string> = {
-          "480": "480p", "720": "720p", "1080": "1080p", "hd": "720p", "fhd": "1080p", "fullhd": "1080p",
-        };
-        fields.resolution = Object.hasOwn(names, resolution) ? names[resolution] : resolution;
-      }
-      if (!["480p", "720p", "1080p"].includes(fields.resolution)) {
-        throw rejectedBeforeSubmission("Muse Video chỉ hỗ trợ độ phân giải 480p, 720p hoặc 1080p. Không có yêu cầu tạo video nào được gửi.");
-      }
-    }
-
-    return generate(this, request.model, request.prompt, "video", fields, images);
+  async generateVideo(this: Context, request: Request) {
+    return generate(this, 'video', request);
   },
-  async generateAudio(this: Context, request: AudioRequest): Promise<Asset[]> {
-    // Mục Voice trạng thái tuyệt đối không được gửi tác vụ hoặc trừ credit.
-    if (request.model === "voice-chua-co-model-duoc-xac-minh") {
-      throw rejectedBeforeSubmission("Voice/Audio chưa khả dụng: AI-Gateway chưa có model TTS đã xác minh. Hãy cấu hình xAI TTS trong CLI rồi cấp quyền Voice cho API key khách hàng. Không có tác vụ nào được gửi.");
-    }
-    const text = (request.text ?? request.prompt ?? "").trim();
-    if (!text || text.length > 60000) {
-      throw rejectedBeforeSubmission("Voice TTS cần văn bản từ 1 đến 60.000 ký tự.");
-    }
-    if (request.images?.length || request.audios?.length || request.speed != null || request.volume != null ||
-        request.pitch != null || request.emotion || request.language || request.sampleRate != null || request.bitrateKbps != null) {
-      throw rejectedBeforeSubmission("Voice TTS hiện chỉ nhận văn bản, tên giọng và định dạng xuất. Các chế độ âm thanh tham chiếu, nhạc và điều chỉnh giọng nâng cao chưa có adapter được xác minh.");
-    }
-    const format = (request.format || "mp3").trim().toLowerCase();
-    if (!["mp3", "wav", "flac", "opus"].includes(format)) {
-      throw rejectedBeforeSubmission("Voice TTS chỉ hỗ trợ định dạng mp3, wav, flac hoặc opus.");
-    }
-    const signal = signalFor(this);
-    // Kiểm tra bằng GET trước mọi POST tạo âm thanh; chưa có model sẽ không phát sinh phí.
-    const response = await gatewayFetch(this, "/v1/tenant/capabilities", signal);
-    const data = await response.json() as { data?: { model?: string; type?: string; generate?: boolean }[] };
-    if (!data.data?.some(item => item.model === request.model && item.type === "voice" && item.generate === true)) {
-      throw rejectedBeforeSubmission("Model Voice chưa được cấp quyền hoặc chưa có nhà cung cấp TTS đã xác minh trong CLI. Không có tác vụ âm thanh nào được gửi.");
-    }
-    const fields: Record<string, string> = { input: text, task: "tts", response_format: format };
-    if (request.voice?.trim()) fields.voice = request.voice.trim();
-    return generate(this, request.model, text, "voice", fields);
+  async generateAudio(this: Context, request: AudioRequest) {
+    const model = request.model === 'voice-default'
+      ? setting(this.config, 'voiceModel')
+      : request.model;
+    if (!model) throw taskFailed('Chưa cấu hình route Voice TTS cho khóa khách hàng.');
+    return generateVoice(this, { ...request, model });
   },
-  async resumeTask(this: Context, data: Record<string, unknown>): Promise<Asset[]> {
-    if (typeof data?.jobId !== "string" || !idPattern.test(data.jobId) || (data.kind !== "image" && data.kind !== "video" && data.kind !== "voice")) {
-      throw new Error("无法恢复：任务编号或类型无效。");
+  async resumeTask(this: Context, data: unknown) {
+    const client = createClient(this);
+    const ticket = data as Partial<Ticket> | null;
+    if (
+      !ticket ||
+      typeof ticket.jobId !== 'string' ||
+      !mediaIdPattern.test(ticket.jobId) ||
+      (ticket.kind !== 'image' && ticket.kind !== 'video' && ticket.kind !== 'voice') ||
+      ticket.gateway !== client.gateway
+    ) {
+      throw new Error('Dữ liệu khôi phục không hợp lệ hoặc địa chỉ AI-Gateway đã thay đổi.');
     }
-    return finish(this, { jobId: data.jobId, kind: data.kind }, signalFor(this));
+    return waitForJob(
+      client,
+      { gateway: client.gateway, jobId: ticket.jobId, kind: ticket.kind },
+      this.signal
+    );
   },
 };

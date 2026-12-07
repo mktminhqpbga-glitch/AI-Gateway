@@ -90,6 +90,7 @@ export function SourceUpdateActions({
 
   const latest = status?.latest;
   const current = status?.current;
+  const branch = status?.branch || t('system_info.version_unknown');
   const progress = sourceUpdateProgress(status?.state);
   const busy = !!pending || !!progress;
   const available =
@@ -119,6 +120,7 @@ export function SourceUpdateActions({
 
   return (
     <div>
+      {status && <div>{t('system_info.source_update_branch', { branch })}</div>}
       {unmanaged && isSourceBuildVersion(serverVersion) && (
         <a
           className="btn btn-ghost btn-sm"
@@ -167,7 +169,7 @@ export function SourceUpdateActions({
         {!busy &&
           failed &&
           (reason
-            ? t(`system_info.source_update_${reason}`, { branch: status?.branch })
+            ? t(`system_info.source_update_${reason}`, { branch })
             : t('system_info.source_update_failed'))}
       </div>
     </div>

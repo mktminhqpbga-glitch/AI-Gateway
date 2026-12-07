@@ -130,4 +130,4 @@ cp "$FIXTURE_TOOLS/bin/cli-proxy-api" "$2"`
     await supervisorProcess?.exited;
     rmSync(fixture, { recursive: true, force: true });
   }
-}, 15_000);
+}, 45_000);

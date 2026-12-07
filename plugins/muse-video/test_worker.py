@@ -13,7 +13,7 @@ from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 from playwright.sync_api import sync_playwright
 
-from browser import SESSION_URL, SITE, MuseSessionError, create_video, launch, verify_session
+from browser import SESSION_URL, SITE, THREAD_SITE, MuseSessionError, create_video, launch, verify_session
 from browser_proxy import HTTPProxyRelay
 from worker import BrowserLogin, Jobs, ThreadingHTTPServer, load_browser_proxy, local_plugin_token, open_worker_listener, worker_http_handler
 
@@ -58,8 +58,8 @@ class WorkerTests(unittest.TestCase):
             jobs = Jobs(directory)
             jobs.create(FIRST_ID, "cat")
             jobs.create(SECOND_ID, "dog")
-            self.assertEqual(jobs.claim(), (FIRST_ID, "cat", "[]"))
-            self.assertEqual(jobs.claim(), (SECOND_ID, "dog", "[]"))
+            self.assertEqual(jobs.claim(), (FIRST_ID, "cat", "[]", ""))
+            self.assertEqual(jobs.claim(), (SECOND_ID, "dog", "[]", ""))
             jobs.update(SECOND_ID, "submitting")
             recovered = Jobs(directory)
             self.assertEqual(recovered.state(SECOND_ID), "unknown")
@@ -89,15 +89,16 @@ class WorkerTests(unittest.TestCase):
                         self.assertEqual(res.status, 202)
                         self.assertEqual(json.load(res)["id"], FIRST_ID)
                 claimed = jobs.claim()
-                self.assertEqual(claimed, (FIRST_ID, "cat", json.dumps([REFERENCE])))
+                self.assertEqual(claimed, (FIRST_ID, "cat", json.dumps([REFERENCE]), ""))
                 self.assertIsNone(jobs.claim())
                 with self.assertRaises(HTTPError) as conflict:
                     urlopen(Request(url, b'{"prompt":"cat"}', headers=headers), timeout=2)
                 self.assertEqual(conflict.exception.code, 409)
 
-                def finish(prompt, references, output, before_submit):
+                def finish(prompt, references, output, before_submit, thread_id):
                     self.assertEqual(prompt, "cat")
                     self.assertEqual(references, [("image/png", PNG)])
+                    self.assertEqual(thread_id, "")
                     before_submit()
                     output.write_bytes(MP4)
 
@@ -263,7 +264,89 @@ class WorkerTests(unittest.TestCase):
                 db.execute("CREATE TABLE jobs(id TEXT PRIMARY KEY, prompt TEXT, state TEXT)")
                 db.execute("INSERT INTO jobs VALUES (?, 'old prompt', 'queued')", (FIRST_ID,))
             jobs = Jobs(path)
-            self.assertEqual(jobs.claim(), (FIRST_ID, "old prompt", "[]"))
+            self.assertEqual(jobs.claim(), (FIRST_ID, "old prompt", "[]", ""))
+
+    def test_existing_thread_is_persisted_and_part_of_idempotency(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            jobs = Jobs(path)
+            token = "test-muse-worker-token-long"
+            server = ThreadingHTTPServer(("127.0.0.1", 0), worker_http_handler(jobs, token))
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                url = f"http://127.0.0.1:{server.server_port}/jobs/{FIRST_ID}"
+                headers = {"Authorization": "Bearer " + token}
+
+                def submit(url, thread_id):
+                    data = json.dumps({"prompt": "continue", "thread_id": thread_id}).encode()
+                    return urlopen(Request(url, data, headers=headers), timeout=2)
+
+                for endpoint, value in ((url, "owned-thread"), (url + "/thread", "../new")):
+                    with self.assertRaises(HTTPError) as invalid:
+                        submit(endpoint, value)
+                    self.assertEqual(invalid.exception.code, 400)
+                for _ in range(2):
+                    with submit(url + "/thread", "owned-thread") as response:
+                        self.assertEqual(response.status, 202)
+                with self.assertRaises(HTTPError) as conflict:
+                    submit(url + "/thread", "different-thread")
+                self.assertEqual(conflict.exception.code, 409)
+                self.assertEqual(Jobs(path).claim(), (FIRST_ID, "continue", "[]", "owned-thread"))
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join()
+
+    def test_existing_thread_ignores_old_videos_inserted_after_send(self):
+        html = """<!doctype html><main>
+          <section id="history"><div class="chat-user-bubble">Prior prompt</div></section>
+          <form><textarea></textarea><button type="button" aria-label="Send">Send</button></form>
+          <script>
+          const card = path => {
+            const el = document.createElement('div');
+            el.dataset.testid = 'hatch-chat-attachment-presentation-video';
+            el.innerHTML = '<video preload="none" src="' + path + '"></video>';
+            return el;
+          };
+          document.querySelector('button').onclick = () => {
+            const sent = document.createElement('div');
+            sent.className = 'chat-user-bubble';
+            sent.textContent = document.querySelector('textarea').value;
+            document.querySelector('main').append(sent);
+            document.querySelector('#history').append(card('/old.mp4'));
+            setTimeout(() => document.querySelector('main').append(card('/new.mp4')), 150);
+          };
+          </script></main>"""
+        with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.getenv("MUSE_TEST_CHROMIUM"))
+            try:
+                page = browser.new_page()
+                page.route("https://**/*", lambda route: route.abort())
+                page.route(THREAD_SITE + "owned-thread", lambda route: route.fulfill(body=html, content_type="text/html"))
+                requests = []
+
+                def serve_video(route):
+                    requests.append(route.request.url)
+                    route.fulfill(body=MP4, content_type="video/mp4")
+
+                page.route("https://muse.ai/*.mp4", serve_video)
+                destination = Path(directory) / "result.mp4"
+                create_video(page, "Continue the scene", destination, lambda: None, 5000, thread_id="owned-thread")
+                self.assertEqual(page.url, THREAD_SITE + "owned-thread")
+                self.assertEqual(requests, ["https://muse.ai/new.mp4"])
+                self.assertEqual(destination.read_bytes(), MP4)
+
+                page.route(THREAD_SITE + "missing-thread", lambda route: route.fulfill(
+                    body=html.replace("<main>", "<script>history.replaceState(null, '', '/thread/new')</script><main>"),
+                    content_type="text/html"))
+                receipts = []
+                with self.assertRaisesRegex(RuntimeError, "configured conversation"):
+                    create_video(page, "Do not send", destination, lambda: receipts.append(True), 5000,
+                                 thread_id="missing-thread")
+                self.assertEqual(receipts, [])
+            finally:
+                browser.close()
 
     def test_chromium_reopens_the_same_login_profile(self):
         with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:

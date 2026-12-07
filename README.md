@@ -7,6 +7,7 @@ Repository này lưu **mã nguồn** của hệ thống quản trị CPAMC và b
 - **Triển khai hiện tại:** backend phục vụ giao diện CPAMC từ `http://127.0.0.1:8317/management.html`; **không cần chạy** Vite Preview cổng 6969.
 - **Build UI:** `bun install && bun run build`; sau đó chép `dist/index.html` vào thư mục `static/management.html` của CLIProxyAPI runtime.
 - **Build backend:** dùng Go 1.26.11 trở lên và chạy `cd backend && go build -o cli-proxy-api ./cmd/server`. Quản lý cấu hình và dữ liệu chạy trong runtime riêng.
+- **Toonflow:** Dùng cùng commit cho plugin và backend. [Cấu hình Toonflow](integrations/toonflow/README.md).
 
 **OAuth Antigravity:** bản nguồn GitHub không chứa client credential viết cứng. Nếu cần tính năng này, cấu hình `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID` và `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET` trong **môi trường chạy riêng**, không đưa giá trị vào Git.
 
@@ -160,6 +161,32 @@ AI Agent còn mở. Gateway lưu từng tác vụ trong **Kho tác vụ**.
 - Để chọn `muse-web-video`, cấu hình [worker Muse Video](plugins/muse-video/README.md)
   và cấp quyền cho khóa khách hàng. Quy trình cũng dùng được các model video
   khác mà Gateway công bố cho khóa đó.
+
+### Tạo video Google Veo
+
+AI-Gateway gọi Veo qua **Vertex AI**. Dùng dự án Google Cloud đã bật Vertex AI,
+có quyền tạo video Veo và tài khoản dịch vụ được cấp quyền. Google hiện giới
+hạn luồng tạo video này ở nền tảng Vertex AI.
+[SDK Google Gen AI](https://github.com/googleapis/python-genai#veo)
+
+1. Nhập khóa tài khoản dịch vụ bằng `cli-proxy-api -config config.yaml -vertex-import /path/to/service-account.json`.
+2. Trong file xác thực Vertex vừa nhập, thêm các trường sau ở cấp gốc, cùng
+   các trường xác thực đã có. Chọn vùng dự án hỗ trợ Veo. Ví dụ:
+
+   ```json
+   {
+     "location": "us-central1",
+     "models": ["veo-3.1-generate-001", "veo-3.1-fast-generate-001"]
+   }
+   ```
+
+3. Mở **Khách hàng & API**, cấp một trong các model trên cho khóa khách hàng
+   trong phần **Video**, với giá theo yêu cầu. Trong **AI Agent**, dùng khóa đó
+   và chọn route Veo ở **Model tạo video**. Trong Toonflow 2.2, chọn
+   **AI-Gateway · Google Veo**. Route hỗ trợ prompt, tối đa một ảnh khung đầu
+   PNG/JPEG, tỷ lệ 16:9 hoặc 9:16 và thời lượng 4, 6 hoặc 8 giây. Dùng 8 giây
+   cho 1080p. Adapter hiện tạo video không kèm âm thanh.
+
 
 <a id="bat-cap-nhat-tu-web"></a>
 ### Bật cập nhật từ web trên Mac hoặc Linux

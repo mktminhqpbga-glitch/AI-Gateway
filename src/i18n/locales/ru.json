@@ -2205,6 +2205,8 @@
     "source_compare": "Сравнить версии",
     "source_update_restart": "Обновить и перезапустить",
     "source_updating": "Выполняется сборка обновления…",
+    "source_update_branch": "Ветка обновлений {{branch}}",
+    "source_update_up_to_date": "Установлен последний коммит ветки {{branch}} ({{commit}}).",
     "source_update_queued": "Ожидание начала обновления…",
     "source_update_restarting": "Перезапуск с новой сборкой…",
     "source_update_reload_panel": "Перезагрузить панель управления",

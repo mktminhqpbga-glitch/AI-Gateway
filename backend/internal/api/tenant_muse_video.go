@@ -28,6 +28,8 @@ const museVideoLocalURL = "http://127.0.0.1:8765"
 var museVideoJobID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 var museVideoLocalToken = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
+var museThreadID = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+
 type museVideoPlugin struct {
 	url   string
 	token string
@@ -95,21 +97,77 @@ type museVideoReceipt struct {
 	Status string `json:"status"`
 }
 
-func (p *museVideoPlugin) job(ctx context.Context, method, id string, data []byte) (museVideoReceipt, error) {
+type museWorkerHTTPError int
+
+func (code museWorkerHTTPError) Error() string {
+	return fmt.Sprintf("Muse Video plugin HTTP %d", int(code))
+}
+
+func (p *museVideoPlugin) job(ctx context.Context, method, id, suffix string, data []byte) (museVideoReceipt, error) {
 	var result museVideoReceipt
-	response, err := p.request(ctx, method, "/jobs/"+id, data)
+	response, err := p.request(ctx, method, "/jobs/"+id+suffix, data)
 	if err != nil {
 		return result, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusAccepted {
-		return result, fmt.Errorf("Muse Video plugin HTTP %d", response.StatusCode)
+		return result, museWorkerHTTPError(response.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 65_537))
 	if err != nil || len(raw) > 65_536 || json.Unmarshal(raw, &result) != nil || result.ID != id {
 		return museVideoReceipt{}, errors.New("invalid Muse Video plugin receipt")
 	}
 	return result, nil
+}
+
+func museThreadFromURL(value string) string {
+	u, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || u.Scheme != "https" || (u.Host != "muse.ai" && u.Host != "www.muse.ai") ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" {
+		return ""
+	}
+	id, ok := strings.CutPrefix(strings.TrimSuffix(u.Path, "/"), "/thread/")
+	if !ok || !museThreadID.MatchString(id) || strings.EqualFold(id, "new") {
+		return ""
+	}
+	return id
+}
+
+func resolveMuseConversation(mode, keyID string) (string, error) {
+	if mode == "new" {
+		return "", nil
+	}
+	if mode != "existing" {
+		return "", fmt.Errorf("%w: muse_conversation phải là new hoặc existing", tenantcli.ErrInvalid)
+	}
+	var threads map[string]string
+	if json.Unmarshal([]byte(os.Getenv("MUSE_VIDEO_PLUGIN_THREADS")), &threads) == nil {
+		if id := museThreadFromURL(threads[keyID]); id != "" {
+			for otherKey, link := range threads {
+				if otherKey != keyID && museThreadFromURL(link) == id {
+					return "", fmt.Errorf("%w: Cuộc trò chuyện Muse chỉ được gán cho một khóa khách hàng", tenantcli.ErrForbidden)
+				}
+			}
+			return id, nil
+		}
+	}
+	return "", fmt.Errorf("%w: Chưa gán cuộc trò chuyện Muse hợp lệ cho khóa khách hàng này", tenantcli.ErrForbidden)
+}
+
+func validateMuseConversation(model tenantcli.Model, keyID string, payload map[string]json.RawMessage) error {
+	raw, ok := payload["muse_conversation"]
+	if !ok {
+		return nil
+	}
+	if model.Kind != "video" || model.Provider != museVideoProvider || model.UpstreamModel != museVideoModel {
+		return fmt.Errorf("%w: muse_conversation chỉ áp dụng với Muse Video", tenantcli.ErrInvalid)
+	}
+	var mode string
+	if err := json.Unmarshal(raw, &mode); err != nil {
+		return tenantcli.ErrInvalid
+	}
+	_, err := resolveMuseConversation(mode, keyID)
+	return err
 }
 
 func museVideoPrompt(payload map[string]any) (string, error) {
@@ -143,7 +201,7 @@ func museVideoPrompt(payload map[string]any) (string, error) {
 	}
 	for key := range payload {
 		switch key {
-		case "model", "stream", "prompt", "seconds", "aspect_ratio", "resolution", "reference_images":
+		case "model", "stream", "prompt", "seconds", "aspect_ratio", "resolution", "reference_images", "muse_conversation":
 		default:
 			return "", errors.New("Muse Video supports a text prompt and uploaded image references")
 		}
@@ -151,14 +209,22 @@ func museVideoPrompt(payload map[string]any) (string, error) {
 	if len(options) != 0 {
 		prompt = "Requested video settings: " + strings.Join(options, ", ") + ".\n\n" + prompt
 	}
+	reuse := payload["muse_conversation"] == "existing"
 	if refs, _ := payload["reference_images"].([]any); len(refs) != 0 {
 		var labels []string
 		for i := range refs {
 			labels = append(labels, fmt.Sprintf("[image%d] is attachment %d.", i+1, i+1))
 		}
 		opening := "Use the first attached image as the opening frame unless the description specifies another. Use the remaining images as references."
-		return "Create a video from the attached images and the description below. Use only the images attached to this request. " +
+		imageScope := "Use only the images attached to this request. "
+		if reuse {
+			imageScope = "Use assets from earlier in this conversation only if the description asks for them. "
+		}
+		return "Create a video from the attached images and the description below. " + imageScope +
 			strings.Join(labels, " ") + " " + opening + "\n\n" + prompt, nil
+	}
+	if reuse {
+		return "Create a new video from the description below. Use earlier context from this conversation when relevant. Return the generated video.\n\n" + prompt, nil
 	}
 	return "Create a new video from the following text description. Return the generated video.\n\n" + prompt, nil
 }
@@ -180,6 +246,14 @@ func executeTenantMuseVideo(ctx context.Context, p *museVideoPlugin, store *tena
 	var result museVideoReceipt
 	var err error
 	if id == "" {
+		mode := "new"
+		if value, present := payload["muse_conversation"]; present {
+			mode, _ = value.(string)
+		}
+		thread, threadErr := resolveMuseConversation(mode, job.KeyID)
+		if threadErr != nil {
+			return nil, 0, "", fmt.Errorf("%w: %v", tenantcli.ErrTerminalUpstreamFailure, threadErr)
+		}
 		refs, _ := payload["references"].([]any)
 		if payload["references"] == nil || refs != nil && len(refs) == 0 {
 			delete(payload, "references")
@@ -191,15 +265,26 @@ func executeTenantMuseVideo(ctx context.Context, p *museVideoPlugin, store *tena
 		if promptErr != nil {
 			return nil, 0, "", fmt.Errorf("%w: %v", tenantcli.ErrTerminalUpstreamFailure, promptErr)
 		}
-		body, marshalErr := json.Marshal(map[string]any{"prompt": prompt, "references": payload["reference_images"]})
+		request := map[string]any{"prompt": prompt, "references": payload["reference_images"]}
+		path := ""
+		if thread != "" {
+			request["thread_id"] = thread
+			// Older workers reject this path instead of silently starting a new conversation.
+			path = "/thread"
+		}
+		body, marshalErr := json.Marshal(request)
 		if marshalErr != nil {
 			return nil, 0, "", fmt.Errorf("%w: invalid Muse request", tenantcli.ErrTerminalUpstreamFailure)
 		}
-		result, err = p.job(ctx, http.MethodPost, job.ID, body)
+		result, err = p.job(ctx, http.MethodPost, job.ID, path, body)
 		if err != nil {
+			var status museWorkerHTTPError
+			if errors.As(err, &status) && int(status) >= 400 && int(status) < 500 && int(status) != http.StatusRequestTimeout {
+				return nil, 0, "", fmt.Errorf("%w: %v", tenantcli.ErrTerminalUpstreamFailure, err)
+			}
 			// The POST may already have reached the worker. Recover its receipt
 			// with GET; don't submit a second request.
-			result, err = p.job(ctx, http.MethodGet, job.ID, nil)
+			result, err = p.job(ctx, http.MethodGet, job.ID, "", nil)
 			if err != nil {
 				return nil, 0, "", err
 			}
@@ -212,7 +297,7 @@ func executeTenantMuseVideo(ctx context.Context, p *museVideoPlugin, store *tena
 		if id != job.ID || job.UpstreamAuthID != p.url {
 			return nil, 0, id, errors.New("the original Muse Video plugin is unavailable")
 		}
-		result, err = p.job(ctx, http.MethodGet, id, nil)
+		result, err = p.job(ctx, http.MethodGet, id, "", nil)
 		if err != nil {
 			return nil, 0, id, err
 		}
@@ -245,7 +330,7 @@ func executeTenantMuseVideo(ctx context.Context, p *museVideoPlugin, store *tena
 			return nil, 0, id, ctx.Err()
 		case <-time.After(2 * time.Second):
 		}
-		result, err = p.job(ctx, http.MethodGet, id, nil)
+		result, err = p.job(ctx, http.MethodGet, id, "", nil)
 		if err != nil {
 			return nil, 0, id, err
 		}

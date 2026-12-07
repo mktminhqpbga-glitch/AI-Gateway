@@ -187,6 +187,14 @@ PY
 
 build_candidate() {
   local target=$1 required_go go_command= candidate_go candidate_version installed_go build_date
+  if [[ "$(remote_tip)" != "$target" ]]; then
+    printf 'Branch %s advanced after the update check. Check for updates again.\n' "$branch" >&2
+    return 1
+  fi
+  if [[ -n "$current" ]] && ! git -C "$repo" merge-base --is-ancestor "$current" "$target"; then
+    echo 'The requested commit could not be verified as a descendant of the running commit.' >&2
+    return 1
+  fi
   git -C "$repo" archive "$target" | tar -xf - -C "$stage" || return 1
 
   required_go=$(awk '$1 == "go" && $2 ~ /^[0-9]+\.[0-9]+(\.[0-9]+)?$/ { print $2; exit }' "$stage/backend/go.mod") || return 1
@@ -295,6 +303,10 @@ while kill -0 "$child" 2>/dev/null; do
   fi
   if [[ -f "$AI_GATEWAY_UPDATE_DIR/request" ]]; then
     IFS= read -r target < "$AI_GATEWAY_UPDATE_DIR/request"
+    if [[ "$state" == blocked ]]; then
+      rm -f "$AI_GATEWAY_UPDATE_DIR/request"
+      continue
+    fi
     if [[ "$target" != "$latest" || "$target" == "$current" || ! "$target" =~ ^[a-f0-9]{40}$ ]] ||
        [[ "$(remote_tip)" != "$target" ]]; then
       rm -f "$AI_GATEWAY_UPDATE_DIR/request"

@@ -11,7 +11,8 @@ type User = { id: string; name: string; app_name?: string; status: string; month
 type Key = { id: string; user_id: string; prefix: string; status: string; monthly_limit: number };
 type Model = { id: string; label: string; kind: Kind; enabled: boolean };
 type Default = { user_id: string; kind: string; route_id: string };
-type Catalog = { id: string; provider: string; image_generation?: boolean; tenant_video_generation?: boolean; tenant_voice_generation?: boolean };
+type Catalog = { id: string; provider: string; image_generation?: boolean; video_generation?: boolean; tenant_video_generation?: boolean; tenant_voice_generation?: boolean };
+const supportsVideo = (model: Catalog) => model.tenant_video_generation ?? model.video_generation ?? false;
 type Summary = {
   total: number;
   queued: number;
@@ -156,7 +157,7 @@ export function TenantAccountsPanel({
       setError(t('tenant_ui.image_invalid'));
       return;
     }
-    if (chosen.video && !catalog.some((model) => model.id === chosen.video && model.tenant_video_generation)) {
+    if (chosen.video && !catalog.some((model) => model.id === chosen.video && supportsVideo(model))) {
       setError(t('tenant_ui.video_notice'));
       return;
     }
@@ -558,9 +559,9 @@ export function TenantAccountsPanel({
                     {catalog
                       .filter((model) => {
                         if (kind === 'image') return model.image_generation;
-                        if (kind === 'video') return model.tenant_video_generation;
+                        if (kind === 'video') return supportsVideo(model);
                         if (kind === 'voice') return model.tenant_voice_generation;
-                        return !model.tenant_video_generation && !model.tenant_voice_generation;
+                        return !supportsVideo(model) && !model.tenant_voice_generation;
                       })
                       .map((model) => (
                         <option key={model.id} value={model.id}>
@@ -581,7 +582,11 @@ export function TenantAccountsPanel({
                     }
                   />
                 </label>
-                {kind === 'video' && <small>{t('tenant_ui.video_notice')}</small>}
+                {kind === 'video' &&
+                  !catalogLoading &&
+                  !catalog.some(supportsVideo) && (
+                    <small>{t('tenant_ui.video_notice')}</small>
+                  )}
                 {kind === 'voice' && <small>{t('tenant_ui.voice_notice')}</small>}
                 {kind === 'image' &&
                   !catalogLoading &&

@@ -2,13 +2,18 @@
 
 import base64
 from pathlib import Path
+import re
+from secrets import token_hex
 from tempfile import TemporaryDirectory
 import time
+from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
-SITE = "https://muse.ai/thread/new"
+THREAD_SITE = "https://muse.ai/thread/"
+SITE = THREAD_SITE + "new"
 SESSION_URL = "https://muse.ai/api/session"
+THREAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 MAX_VIDEO = 100_000_000
 
 # Scope the composer and Send button to the current input, away from history.
@@ -77,10 +82,21 @@ ATTACHMENTS = """(readyOnly) => {
   return 0;
 }"""
 IMAGE_EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
-VIDEO_SOURCES = """() => [...document.querySelectorAll(
-  '[data-testid^="hatch-chat-attachment-presentation-"] video, video[data-testid^="hatch-chat-attachment-presentation-"], div[class*="hatch-agent-bubble-bg"] video'
-)].filter(el => !el.closest('form,div[class*="chat-user-bubble"],div[class*="group/msg"]'))
- .map(el => el.currentSrc || el.src).filter(Boolean)"""
+VIDEO_SOURCES = """({marker, threadId} = {}) => {
+  let message = null;
+  if (marker) {
+    if (location.protocol !== "https:" || !["muse.ai", "www.muse.ai"].includes(location.host) ||
+        location.pathname.replace(/\\/$/, "") !== "/thread/" + threadId) return [];
+    message = [...document.querySelectorAll('div[class*="chat-user-bubble"]')]
+      .find(el => el.textContent.includes(marker));
+    if (!message) return [];
+  }
+  return [...document.querySelectorAll(
+    '[data-testid^="hatch-chat-attachment-presentation-"] video, video[data-testid^="hatch-chat-attachment-presentation-"], div[class*="hatch-agent-bubble-bg"] video'
+  )].filter(el => !el.closest('form,div[class*="chat-user-bubble"],div[class*="group/msg"]') &&
+    (!message || message.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))
+   .map(el => el.currentSrc || el.src).filter(Boolean);
+}"""
 DOWNLOAD = """async ({src, maxBytes, timeout}) => {
   const url = new URL(src, location.href);
   if (!["https:", "blob:"].includes(url.protocol)) throw new Error("Unexpected video URL");
@@ -205,13 +221,29 @@ def attach_images(page, references, directory):
         )
 
 
-def create_video(page, prompt, destination: Path, before_submit, timeout_ms, references=()):
+def valid_thread_id(thread_id):
+    return isinstance(thread_id, str) and THREAD_ID.fullmatch(thread_id) is not None and thread_id.lower() != "new"
+
+
+def verify_thread(page, thread_id):
+    if not thread_id:
+        return
+    current = urlsplit(page.url)
+    if current.scheme != "https" or current.netloc not in ("muse.ai", "www.muse.ai") or \
+            current.path.rstrip("/") != "/thread/" + thread_id:
+        raise RuntimeError("Muse did not open the configured conversation")
+
+
+def create_video(page, prompt, destination: Path, before_submit, timeout_ms, references=(), thread_id=""):
     with TemporaryDirectory(prefix="references-", dir=destination.parent) as directory:
-        submit_video(page, prompt, destination, before_submit, timeout_ms, references, Path(directory))
+        submit_video(page, prompt, destination, before_submit, timeout_ms, references, Path(directory), thread_id)
 
 
-def submit_video(page, prompt, destination, before_submit, timeout_ms, references, directory):
-    open_muse_page(page, SITE, 30_000)
+def submit_video(page, prompt, destination, before_submit, timeout_ms, references, directory, thread_id):
+    if thread_id and not valid_thread_id(thread_id):
+        raise ValueError("invalid Muse conversation ID")
+    open_muse_page(page, THREAD_SITE + thread_id if thread_id else SITE, 30_000)
+    verify_thread(page, thread_id)
     composer = page.wait_for_function(COMPOSER, timeout=30_000).as_element()
     if composer is None:
         raise RuntimeError("Muse composer not ready")
@@ -222,19 +254,25 @@ def submit_video(page, prompt, destination, before_submit, timeout_ms, reference
             raise RuntimeError("Muse composer not ready after upload")
     elif page.evaluate(ATTACHMENTS, False):
         raise RuntimeError("Muse composer has attachments from an earlier request")
+    # In an existing conversation, identify this user message even if older media loads after Send.
+    marker = "[AI-Gateway: " + token_hex(8) + "]" if thread_id else ""
+    if marker:
+        prompt += "\n\nTracking marker (do not include in the video): " + marker
     composer.fill(prompt)
     send = page.wait_for_function(SEND, arg=composer, timeout=10_000).as_element()
     if send is None:
         raise RuntimeError("Muse Send unavailable")
 
-    previous = page.evaluate(VIDEO_SOURCES)
+    previous = page.evaluate(VIDEO_SOURCES, {})
     if page.evaluate(ATTACHMENTS, True) != len(references) or page.evaluate(ATTACHMENTS, False) != len(references):
         raise RuntimeError("Muse attachments changed before submission")
+    verify_thread(page, thread_id)
     before_submit()
     send.click(timeout=10_000)
     source = page.wait_for_function(
-        f"previous => ({VIDEO_SOURCES})().find(src => !previous.includes(src)) || null",
-        arg=previous, timeout=timeout_ms,
+        f"({{previous, marker, threadId}}) => ({VIDEO_SOURCES})({{marker, threadId}})"
+        ".find(src => !previous.includes(src)) || null",
+        arg={"previous": previous, "marker": marker, "threadId": thread_id}, timeout=timeout_ms,
     ).json_value()
     temporary = destination.with_suffix(".part")
     try:
@@ -266,12 +304,12 @@ def submit_video(page, prompt, destination, before_submit, timeout_ms, reference
         temporary.unlink(missing_ok=True)
 
 
-def run_video(profile, executable, proxy, prompt, destination, before_submit, timeout_ms, references=()):
+def run_video(profile, executable, proxy, prompt, destination, before_submit, timeout_ms, references=(), thread_id=""):
     with sync_playwright() as playwright:
         context = launch(playwright.chromium, profile, executable, proxy, True)
         try:
             page = context.pages[0] if context.pages else context.new_page()
             verify_session(page)
-            create_video(page, prompt, destination, before_submit, timeout_ms, references)
+            create_video(page, prompt, destination, before_submit, timeout_ms, references, thread_id)
         finally:
             context.close()

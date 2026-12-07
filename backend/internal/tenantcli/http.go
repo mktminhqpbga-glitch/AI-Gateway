@@ -135,7 +135,8 @@ func (a *API) StandardAPIKeyGuard() gin.HandlerFunc {
 			}
 			_ = a.Store.RecordRequest(RequestLog{ID: requestID, At: start.Format(time.RFC3339Nano),
 				UserID: userID, KeyID: keyID, Method: c.Request.Method, Path: path,
-				Status: code, DurationMS: time.Since(start).Milliseconds(), ErrorCode: errCode})
+				Status: code, DurationMS: time.Since(start).Milliseconds(), ErrorCode: errCode,
+				ModelID: c.GetString("tenant-model-id"), JobID: c.GetString("tenant-job-id")})
 		}()
 		identity, err := a.Store.Authenticate(secret)
 		if err != nil {
@@ -144,9 +145,9 @@ func (a *API) StandardAPIKeyGuard() gin.HandlerFunc {
 		}
 		userID, keyID = identity.User.ID, identity.Key.ID
 		if c.Request.Method == http.MethodPost && c.FullPath() == "/v1/chat/completions" {
-			c.Abort()
 			c.Set("tenant-identity", identity)
-			a.standardChatCompletion(c, identity)
+			c.Abort()
+			a.standardChat(c, identity)
 			return
 		}
 		modelList := c.FullPath() == "/v1/models"
@@ -1035,6 +1036,8 @@ func (a *API) ResumeScheduling() {
 	a.Schedule()
 }
 
+const tenantExecutionTimeout = 10 * time.Minute
+
 func (a *API) Schedule() {
 	if a.Executor == nil {
 		return
@@ -1059,7 +1062,7 @@ func (a *API) Schedule() {
 		a.mu.Unlock()
 		go func(j Job) {
 			defer func() { a.mu.Lock(); delete(a.workers, j.ID); a.mu.Unlock(); a.Schedule() }()
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute*10)
+			ctx, cancel := context.WithTimeout(context.Background(), tenantExecutionTimeout)
 			defer cancel()
 			raw, units, upstreamID, e := a.Executor(ctx, j)
 			if e != nil {
