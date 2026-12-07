@@ -134,7 +134,7 @@
     "choose_model": "Choose model",
     "credit_per_request": "Credits / request",
     "cancel": "Cancel",
-    "video_notice": "Video generation is awaiting an adapter and currently returns HTTP 501.",
+    "video_notice": "請先設定支援的影片生成模型，再授予存取權限。",
     "image_notice": "No supported image model is available. You can select a text model.",
     "image_invalid": "Select a supported image model or leave image access unassigned.",
     "model_required": "Select at least one model.",

@@ -159,6 +159,31 @@ AI Agent còn mở. Gateway lưu từng tác vụ trong **Kho tác vụ**.
   và cấp quyền cho khóa khách hàng. Quy trình cũng dùng được các model video
   khác mà Gateway công bố cho khóa đó.
 
+### Tạo video Google Veo
+
+AI-Gateway gọi Veo qua **Vertex AI**. Dùng dự án Google Cloud đã bật Vertex AI,
+có quyền tạo video Veo và tài khoản dịch vụ được cấp quyền. Google hiện giới
+hạn luồng tạo video này ở nền tảng Vertex AI.
+[SDK Google Gen AI](https://github.com/googleapis/python-genai#veo)
+
+1. Nhập khóa tài khoản dịch vụ bằng `cli-proxy-api -config config.yaml -vertex-import /path/to/service-account.json`.
+2. Trong file xác thực Vertex vừa nhập, thêm các trường sau ở cấp gốc, cùng
+   các trường xác thực đã có. Chọn vùng dự án hỗ trợ Veo. Ví dụ:
+
+   ```json
+   {
+     "location": "us-central1",
+     "models": ["veo-3.1-generate-001", "veo-3.1-fast-generate-001"]
+   }
+   ```
+
+3. Mở **Khách hàng & API**, cấp một trong các model trên cho khóa khách hàng
+   trong phần **Video**, với giá theo yêu cầu. Trong **AI Agent**, dùng khóa đó
+   và chọn route Veo ở **Model tạo video**. Trong Toonflow 2.2, chọn
+   **AI-Gateway · Google Veo**. Route hỗ trợ prompt, tối đa một ảnh khung đầu
+   PNG/JPEG, tỷ lệ 16:9 hoặc 9:16 và thời lượng 4, 6 hoặc 8 giây. Dùng 8 giây
+   cho 1080p. Adapter hiện tạo video không kèm âm thanh.
+
 ### Cập nhật và khởi động lại trên Codex Cloud
 
 Trong trang **Hệ thống**, **So sánh phiên bản** mở diff giữa commit đang chạy và

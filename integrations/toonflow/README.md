@@ -1,0 +1,102 @@
+# AI-Gateway cho Toonflow 2.0
+
+Bản tích hợp độc lập dưới dạng nhà cung cấp media tùy chỉnh. Các node ảnh và video
+trong Toonflow gửi tác vụ đến AI-Gateway qua API khách hàng. AI-Gateway xử lý model,
+phân quyền và quota. Toonflow nhận tệp kết quả để lưu trong dự án.
+
+## Cài đặt
+
+1. Trong AI-Gateway, mở **Khách hàng & API**, tạo hoặc chọn một khóa khách hàng
+   dạng `agw_…` và cấp quyền cho route ảnh, video cần dùng. Hãy chạy backend
+   AI-Gateway có API `/v1/tenant`.
+2. Trong Toonflow 2.0, mở **Settings → Media Models → Add Media Provider →
+   Custom Provider → Import file**. Chọn **`aiGateway.ts`** và lưu nhà cung cấp.
+   Nếu giao diện dùng tiếng Trung, đường dẫn là **设置 → 媒体模型 → 添加媒体供应商 →
+   自定义供应商 → 文件导入**.
+3. Mở cấu hình **AI-Gateway** vừa thêm. Điền địa chỉ backend
+   (ví dụ `http://127.0.0.1:8317`) và khóa khách hàng. Ô mật khẩu nhận khóa trực tiếp.
+   Nếu backend dùng reverse proxy, giữ nguyên phần tiền tố của URL.
+   Khi Toonflow chạy trong Docker hoặc trên máy khác, nhập địa chỉ mà **máy chủ
+   Toonflow** có thể truy cập. Dùng HTTPS khi gửi khóa qua mạng.
+4. Đặt **ID model ảnh** và **ID model video** bằng ID route mà khóa được cấp trong
+   AI-Gateway. Có thể để trống để dùng route mặc định của khóa. Nếu chỉ có một
+   route cùng loại khả dụng, plugin sẽ chọn route đó.
+5. Trong node ảnh hoặc video, chọn nhà cung cấp **AI-Gateway** rồi chọn
+   **AI-Gateway · Ảnh** hoặc **AI-Gateway · Video**.
+
+## Cuộc trò chuyện Muse Video
+
+Plugin 2.1 cho phép chọn **Tạo cuộc trò chuyện mới** hoặc **Dùng cuộc trò chuyện có sẵn**.
+Đặt chế độ mặc định trong cấu hình nhà cung cấp **AI-Gateway**. Trong từng node
+video, mục **Cuộc trò chuyện Muse** có thể ghi đè mặc định cho lần chạy đó.
+
+Dùng bản AI-Gateway có hỗ trợ tính năng này và worker trong thư mục
+`muse-video/` của gói ZIP. Để dùng một cuộc trò chuyện có sẵn, quản trị viên
+gán URL cuộc trò chuyện cho **ID khóa khách hàng** trong môi trường chạy của
+AI-Gateway:
+
+```bash
+export MUSE_VIDEO_PLUGIN_THREADS='{"ID_KHOA":"https://muse.ai/thread/ID_CUOC_TRO_CHUYEN"}'
+```
+
+Lấy `key_id` từ `GET /v1/tenant/usage` với khóa `agw_…` đang dùng trong Toonflow.
+Khởi động lại Gateway sau khi cấu hình và cập nhật worker. Tài khoản Muse đã
+đăng nhập trong worker phải mở được cuộc trò chuyện. Mỗi URL chỉ gán cho một
+khóa; nếu chưa gán, Gateway sẽ từ chối chế độ dùng cuộc trò chuyện có sẵn.
+
+Chế độ tạo cuộc trò chuyện mới là mặc định và không cần khai báo URL. Chế độ dùng
+cuộc trò chuyện có sẵn gửi thêm một mã theo dõi ngắn trong tin nhắn Muse để nhận
+diện video của lần gửi hiện tại, kể cả khi video cũ tải muộn.
+
+## Google Veo
+
+Với plugin 2.2, chọn **AI-Gateway · Google Veo** trên node tạo video. AI-Gateway
+cần route video Veo qua tài khoản dịch vụ Vertex AI, đã cấp cho khóa
+`agw_…`. Nếu khóa có nhiều route Veo, đặt route mong muốn làm mặc định hoặc
+điền ID route đó ở **ID model video**. Node hỗ trợ prompt, một ảnh khung đầu
+PNG/JPEG, 720p ở 4/6/8 giây và 1080p ở 8 giây.
+
+## Khả năng
+
+- Tạo ảnh và video bằng prompt. Ảnh tham chiếu PNG, JPEG và WebP được hỗ trợ khi
+  route báo hỗ trợ, tối đa 7 ảnh với tổng dung lượng 20 MB. Với ảnh URL, tải tệp
+  vào dự án Toonflow trước khi chọn làm tham chiếu.
+- Plugin gửi các thông số phổ biến như tỷ lệ khung hình và thời lượng. Kích thước,
+  thời lượng và độ phân giải áp dụng theo adapter của route. Ví dụ, adapter Muse
+  Video dùng prompt và ảnh tham chiếu, còn thông số đầu ra do worker Muse quyết định.
+- Toonflow có thể khôi phục tác vụ đã nhận mã từ Gateway bằng **Resume**.
+  Khôi phục chỉ truy vấn tác vụ cũ. Nếu đã gửi mà chưa nhận mã tác vụ, kiểm tra
+  Kho tác vụ của AI-Gateway trước khi bấm tạo lại.
+- Mask, khung đầu/cuối riêng, tham chiếu video hoặc audio, tùy chọn tạo tiếng và
+  watermark chưa có trong plugin này.
+
+### Model văn bản
+
+Muốn dùng AI-Gateway trong phần viết kịch bản hoặc Agent có sẵn của Toonflow, thêm
+nhà cung cấp trong **Cài đặt → AI văn bản → Nhà cung cấp tùy chỉnh**.
+
+1. Cập nhật backend AI-Gateway lên bản hỗ trợ chat bằng khóa khách hàng. Trong
+   **Khách hàng & API**, cấp cho khóa `agw_…` quyền sử dụng route văn bản cần dùng.
+2. Điền `https://địa-chỉ-gateway/v1` vào ô **Địa chỉ API**, chọn **OpenAI Completions**,
+   rồi dán khóa `agw_…` vào ô **API Key**. Xóa mục `Authorization` trong header
+   tùy chỉnh nếu mục này đang ghi đè khóa. Dùng địa chỉ mà máy chủ Toonflow truy
+   cập được nếu chạy trong Docker hoặc trên máy khác.
+3. Tải danh sách model, chọn ID route được cấp trong Gateway (ví dụ
+   `cli-text-gpt-6-sol`) và thử gửi `hi`. Route chat dùng cùng quyền, quota và
+   kho tác vụ của khóa khách hàng. Toonflow nhận phản hồi khi Gateway hoàn tất tác vụ.
+
+Nếu vẫn gặp `401`, kiểm tra khóa còn hiệu lực trên đúng máy chủ AI-Gateway đã
+điền ở bước 2. Khi cần **phân tích video**, chọn route văn bản Gemini có hỗ trợ
+đầu vào video rồi đính kèm MP4 hoặc WebM. Route `cli-text-gpt-6-sol` dùng cho chat
+văn bản. Node **Google Veo** ở phần media dùng để tạo video.
+
+## Kiểm chứng
+
+Đã thử với Toonflow 2.0 tại commit `2112d7c` bằng trình nạp nhà cung cấp thật.
+Tạo ảnh, tạo video, tải ảnh tham chiếu và khôi phục đã được kiểm tra qua một
+AI-Gateway mô phỏng cục bộ. Các model bên ngoài cần được cấp quyền và thử trên
+máy của bạn.
+[Toonflow 2.0](https://github.com/HBAI-Ltd/Toonflow-app/tree/2112d7cd65374d11ce67f64790705618c261f597)
+
+Kiểm tra mã nguồn từ thư mục gốc của AI-Gateway bằng
+`bun test integrations/toonflow/aiGateway.test.ts`.

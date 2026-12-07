@@ -27,11 +27,20 @@ paths:
         '404': {description: Model missing or not granted}
   /v1/chat/completions:
     post:
-      summary: Existing legacy endpoint; tenant keys currently fail closed
-      description: The asynchronous native tenant executor is not yet wire-compatible with streaming and synchronous OpenAI chat; agw_ keys currently return HTTP 501 without forwarding upstream.
+      summary: OpenAI Chat Completions for permitted tenant text models
+      description: Tenant requests use the native metered queue. With stream enabled, the completed response is delivered as OpenAI SSE chunks after settlement. Accepted jobs return X-AI-Gateway-Job-Id and X-Should-Retry set to false.
       security: [{tenantKey: []}]
+      parameters:
+        - {name: Idempotency-Key, in: header, schema: {type: string, minLength: 8, maxLength: 128}}
       responses:
-        '501': {description: Tenant synchronous adapter not yet verified}
+        '200': {description: Chat completion JSON or an SSE stream}
+        '400': {description: Invalid or unsupported chat input}
+        '401': {description: Invalid, expired or revoked scoped key}
+        '403': {description: Text model unavailable to this key}
+        '409': {description: Idempotency key was used with another request}
+        '429': {description: Request rate or quota exceeded}
+        '502': {description: Upstream task failed or requires reconciliation}
+        '504': {description: Gateway stopped waiting for the task. Its ID is in X-AI-Gateway-Job-Id.}
   /v1/images/generations:
     post:
       summary: Existing legacy endpoint; tenant keys currently fail closed
@@ -56,7 +65,7 @@ paths:
   /v1/tenant/models/{model}/{kind}/{action}:
     post:
       summary: Submit tenant model job
-      description: Text and image generation are available. xAI video models and verified image edit models accept uploaded reference IDs. Unsupported media models return 501 before submission.
+      description: Video generation is available on supported xAI, Muse and Vertex AI Veo routes. A Veo job accepts one PNG or JPEG reference as its opening frame. Unsupported media models return 501 before submission.
       security: [{tenantKey: []}]
       parameters:
         - {name: model, in: path, required: true, schema: {type: string}}
@@ -73,6 +82,7 @@ paths:
                 prompt: {type: string}
                 messages: {type: array, items: {type: object}}
                 references: {type: array, items: {type: string, description: ID returned by POST /v1/tenant/media}}
+                muse_conversation: {type: string, enum: [new, existing], description: Muse Video only. Existing uses the private conversation configured for the calling key.}
       responses:
         '202': {description: Queued job ID}
         '403': {description: Model denied}

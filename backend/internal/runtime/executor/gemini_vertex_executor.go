@@ -1917,10 +1917,11 @@ func (e *GeminiVertexExecutor) countTokensWithAPIKey(ctx context.Context, auth *
 	return cliproxyexecutor.Response{Payload: out, Headers: httpResp.Header.Clone()}, nil
 }
 
-// vertexCreds extracts project, location and raw service account JSON from auth metadata.
-func vertexCreds(a *cliproxyauth.Auth) (projectID, location string, serviceAccountJSON []byte, err error) {
+// VertexServiceAccountScope identifies the project and location of a Vertex
+// service account without serializing its private key.
+func VertexServiceAccountScope(a *cliproxyauth.Auth) (projectID, location string, err error) {
 	if a == nil || a.Metadata == nil {
-		return "", "", nil, fmt.Errorf("vertex executor: missing auth metadata")
+		return "", "", fmt.Errorf("vertex executor: missing auth metadata")
 	}
 	if v, ok := a.Metadata["project_id"].(string); ok {
 		projectID = strings.TrimSpace(v)
@@ -1932,20 +1933,27 @@ func vertexCreds(a *cliproxyauth.Auth) (projectID, location string, serviceAccou
 		}
 	}
 	if projectID == "" {
-		return "", "", nil, fmt.Errorf("vertex executor: missing project_id in credentials")
+		return "", "", fmt.Errorf("vertex executor: missing project_id in credentials")
 	}
 	if v, ok := a.Metadata["location"].(string); ok && strings.TrimSpace(v) != "" {
 		location = strings.TrimSpace(v)
 	} else {
 		location = "global"
 	}
-	var sa map[string]any
-	if raw, ok := a.Metadata["service_account"].(map[string]any); ok {
-		sa = raw
-	}
+	sa, _ := a.Metadata["service_account"].(map[string]any)
 	if sa == nil {
-		return "", "", nil, fmt.Errorf("vertex executor: missing service_account in credentials")
+		return "", "", fmt.Errorf("vertex executor: missing service_account in credentials")
 	}
+	return projectID, location, nil
+}
+
+// vertexCreds extracts project, location and raw service account JSON from auth metadata.
+func vertexCreds(a *cliproxyauth.Auth) (projectID, location string, serviceAccountJSON []byte, err error) {
+	projectID, location, err = VertexServiceAccountScope(a)
+	if err != nil {
+		return "", "", nil, err
+	}
+	sa := a.Metadata["service_account"].(map[string]any)
 	normalized, errNorm := vertexauth.NormalizeServiceAccountMap(sa)
 	if errNorm != nil {
 		return "", "", nil, fmt.Errorf("vertex executor: %w", errNorm)

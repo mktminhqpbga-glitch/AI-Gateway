@@ -129,10 +129,13 @@ type Identity struct {
 	Key  APIKey
 }
 type Store struct {
-	db       *bolt.DB
-	path     string
-	keyVault cipher.AEAD
-	mediaMu  sync.Mutex
+	// ValidateJobInput can apply provider-specific policy before quota reservation.
+	// Set it before accepting requests.
+	ValidateJobInput func(Model, string, map[string]json.RawMessage) error
+	db               *bolt.DB
+	path             string
+	keyVault         cipher.AEAD
+	mediaMu          sync.Mutex
 }
 
 var bucketNames = []string{"users", "keys", "models", "grants", "defaults", "prices", "jobs", "idempotency", "plugins", "files", "billing", "key_grants", "key_defaults", "request_logs", keySecretsBucket}
@@ -593,7 +596,17 @@ func credit(m Model, units int64) int64 {
 	return units * m.PriceCredits
 }
 func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey string, input []byte) (Job, error) {
-	if len(requestKey) < 8 || len(requestKey) > 128 || len(input) > 1000000 || len(input) == 0 {
+	if len(requestKey) < 8 || len(requestKey) > 128 || len(input) == 0 || len(input) > MaxTenantVideoChatJSONBytes {
+		return Job{}, ErrInvalid
+	}
+	if len(input) > maxTenantJSONBytes && (kind != "text" || action != "generate") {
+		return Job{}, ErrInvalid
+	}
+	var payload map[string]json.RawMessage
+	if json.Unmarshal(input, &payload) != nil || len(payload["prompt"]) == 0 && len(payload["messages"]) == 0 {
+		return Job{}, ErrInvalid
+	}
+	if len(input) > maxTenantJSONBytes && !hasBoundedInlineVideo(payload, len(input)) {
 		return Job{}, ErrInvalid
 	}
 	if err := validateStoredRequest(input); err != nil {
@@ -636,12 +649,10 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 		if !keyCanUse(tx, currentKey, modelID) {
 			return ErrForbidden
 		}
-		var payload map[string]json.RawMessage
-		if e = json.Unmarshal(input, &payload); e != nil {
-			return ErrInvalid
-		}
-		if len(payload["prompt"]) == 0 && len(payload["messages"]) == 0 {
-			return ErrInvalid
+		if s.ValidateJobInput != nil {
+			if err := s.ValidateJobInput(m, currentKey.ID, payload); err != nil {
+				return err
+			}
 		}
 		if kind == "video" || action == "edit" {
 			// Media references must be uploaded and scoped before reservation;

@@ -11,7 +11,12 @@ type User = { id: string; name: string; app_name?: string; status: string; month
 type Key = { id: string; user_id: string; prefix: string; status: string };
 type Model = { id: string; label: string; kind: Kind; enabled: boolean };
 type Default = { user_id: string; kind: string; route_id: string };
-type Catalog = { id: string; provider: string; image_generation?: boolean };
+type Catalog = {
+  id: string;
+  provider: string;
+  image_generation?: boolean;
+  video_generation?: boolean;
+};
 type Summary = {
   total: number;
   queued: number;
@@ -153,6 +158,13 @@ export function TenantAccountsPanel({
       !catalog.some((model) => model.id === chosen.image && model.image_generation)
     ) {
       setError(t('tenant_ui.image_invalid'));
+      return;
+    }
+    if (
+      chosen.video &&
+      !catalog.some((model) => model.id === chosen.video && model.video_generation)
+    ) {
+      setError(t('tenant_ui.video_notice'));
       return;
     }
     if (!selectedModels.length) {
@@ -503,7 +515,11 @@ export function TenantAccountsPanel({
                   >
                     <option value="">{t('tenant_ui.not_assigned')}</option>
                     {catalog
-                      .filter((model) => kind !== 'image' || model.image_generation)
+                      .filter((model) => {
+                        if (kind === 'image') return model.image_generation;
+                        if (kind === 'video') return model.video_generation;
+                        return !model.video_generation;
+                      })
                       .map((model) => (
                         <option key={model.id} value={model.id}>
                           {model.id} ({model.provider})
@@ -523,7 +539,11 @@ export function TenantAccountsPanel({
                     }
                   />
                 </label>
-                {kind === 'video' && <small>{t('tenant_ui.video_notice')}</small>}
+                {kind === 'video' &&
+                  !catalogLoading &&
+                  !catalog.some((model) => model.video_generation) && (
+                    <small>{t('tenant_ui.video_notice')}</small>
+                  )}
                 {kind === 'image' &&
                   !catalogLoading &&
                   !catalog.some((model) => model.image_generation) && (

@@ -14,7 +14,7 @@ import shutil
 import sqlite3
 import threading
 
-from browser import IMAGE_EXTENSIONS, run_video, sign_in
+from browser import IMAGE_EXTENSIONS, run_video, sign_in, valid_thread_id
 
 JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 MAX_REFERENCE_BYTES = 20_000_000
@@ -56,9 +56,13 @@ class Jobs:
         self.changed = threading.Event()
         with self.connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS jobs
-                       (id TEXT PRIMARY KEY, prompt TEXT NOT NULL, state TEXT NOT NULL, refs TEXT NOT NULL DEFAULT '[]')""")
-            if not any(column[1] == "refs" for column in db.execute("PRAGMA table_info(jobs)")):
+                       (id TEXT PRIMARY KEY, prompt TEXT NOT NULL, state TEXT NOT NULL,
+                        refs TEXT NOT NULL DEFAULT '[]', thread_id TEXT NOT NULL DEFAULT '')""")
+            columns = {column[1] for column in db.execute("PRAGMA table_info(jobs)")}
+            if "refs" not in columns:
                 db.execute("ALTER TABLE jobs ADD COLUMN refs TEXT NOT NULL DEFAULT '[]'")
+            if "thread_id" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN thread_id TEXT NOT NULL DEFAULT ''")
             # A restarted process cannot prove whether an interrupted click was accepted.
             interrupted = db.execute("SELECT id FROM jobs WHERE state = 'submitting'").fetchall()
             for (job_id,) in interrupted:
@@ -75,12 +79,14 @@ class Jobs:
         finally:
             db.close()
 
-    def create(self, job_id, prompt, references=None):
+    def create(self, job_id, prompt, references=None, thread_id=""):
         refs = json.dumps(references or [], separators=(",", ":"))
         with self.connect() as db:
-            db.execute("INSERT OR IGNORE INTO jobs (id, prompt, state, refs) VALUES (?, ?, 'queued', ?)", (job_id, prompt, refs))
-            old_prompt, old_refs, state = db.execute("SELECT prompt, refs, state FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        if old_prompt != prompt or old_refs != refs:
+            db.execute("INSERT OR IGNORE INTO jobs (id, prompt, state, refs, thread_id) VALUES (?, ?, 'queued', ?, ?)",
+                       (job_id, prompt, refs, thread_id))
+            old_prompt, old_refs, old_thread, state = db.execute(
+                "SELECT prompt, refs, thread_id, state FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if (old_prompt, old_refs, old_thread) != (prompt, refs, thread_id):
             return None
         self.changed.set()
         return state
@@ -97,12 +103,12 @@ class Jobs:
     def claim(self):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT id, prompt, refs FROM jobs WHERE state = 'queued' ORDER BY rowid LIMIT 1").fetchone()
+            row = db.execute("SELECT id, prompt, refs, thread_id FROM jobs WHERE state = 'queued' ORDER BY rowid LIMIT 1").fetchone()
             if row:
                 db.execute("UPDATE jobs SET state = 'preparing' WHERE id = ?", (row[0],))
         return row
 
-    def execute(self, job_id, prompt, refs, run):
+    def execute(self, job_id, prompt, refs, thread_id, run):
         submitted = False
 
         def before_submit():
@@ -111,7 +117,7 @@ class Jobs:
             submitted = True
 
         try:
-            run(prompt, decode_references(json.loads(refs)), self.video_path(job_id), before_submit)
+            run(prompt, decode_references(json.loads(refs)), self.video_path(job_id), before_submit, thread_id)
         except Exception:
             self.update(job_id, "unknown" if submitted else "failed")
         else:
@@ -151,7 +157,8 @@ def worker_http_handler(jobs, token):
             if not self.authorized():
                 return
             parts = self.path.split("/")
-            if len(parts) != 3 or parts[1] != "jobs" or not JOB_ID.fullmatch(parts[2]):
+            existing = len(parts) == 4 and parts[3] == "thread"
+            if (len(parts) != 3 and not existing) or parts[1] != "jobs" or not JOB_ID.fullmatch(parts[2]):
                 self.reply_json(404, error="not found")
                 return
             try:
@@ -164,10 +171,13 @@ def worker_http_handler(jobs, token):
                     raise ValueError("invalid prompt")
                 refs = params.get("references")
                 decode_references(refs)
+                thread_id = params.get("thread_id", "")
+                if (existing and not valid_thread_id(thread_id)) or (not existing and "thread_id" in params):
+                    raise ValueError("invalid conversation")
             except (KeyError, TypeError, ValueError, binascii.Error):
                 self.reply_json(400, error="invalid job")
                 return
-            state = jobs.create(parts[2], prompt, refs)
+            state = jobs.create(parts[2], prompt, refs, thread_id)
             if state is None:
                 self.reply_json(409, error="job already exists with different input")
                 return
@@ -242,8 +252,8 @@ def main():
         thread = threading.Thread(target=http.serve_forever, daemon=True)
         thread.start()
 
-        def run(prompt, references, destination, before_submit):
-            run_video(profile, args.chromium, proxy, prompt, destination, before_submit, 8 * 60 * 1000, references)
+        def run(prompt, references, destination, before_submit, thread_id):
+            run_video(profile, args.chromium, proxy, prompt, destination, before_submit, 8 * 60 * 1000, references, thread_id)
 
         try:
             while True:
