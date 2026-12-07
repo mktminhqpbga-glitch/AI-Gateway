@@ -342,7 +342,7 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 			"image_edit": a.MediaEnabled != nil, "video_generate": a.MediaEnabled != nil,
 			"voice_generate":   voiceReady,
 			"reference_upload": a.MediaEnabled != nil, "audio_input": false, "document_input": false,
-			"note": "Voice TTS chỉ bật với model xAI có nguồn cung cấp đã xác minh; tạo nhạc AI chưa hỗ trợ. Video và ảnh dùng adapter đã xác minh. Media lưu riêng theo API Key.",
+			"note": "Voice dùng model Gemini API TTS hoặc xAI TTS đã cấu hình. Media lưu riêng theo API Key.",
 		}})
 	})
 	g.DELETE("/users/:user", func(c *gin.Context) {

@@ -51,12 +51,19 @@ func (s *Server) setupTenantClientRoutes() error {
 			_, err := parseVeoInput(payload)
 			return err
 		}
+		if isTenantGeminiVoice(model) {
+			_, err := parseGeminiVoiceInput(payload)
+			return err
+		}
 		return validateTenantChatVideo(model, payload["messages"])
 	}
 	handler := openai.NewOpenAIAPIHandler(s.handlers)
 	executor := func(ctx context.Context, job tenantcli.Job) (json.RawMessage, int64, string, error) {
 		if isTenantVeoModel(job.Snapshot) {
 			return s.executeTenantVeo(ctx, store, job)
+		}
+		if isTenantGeminiVoice(job.Snapshot) {
+			return s.executeTenantGeminiVoice(ctx, store, job)
 		}
 		var payload map[string]any
 		if err := json.Unmarshal(job.Input, &payload); err != nil {
@@ -171,15 +178,7 @@ func (s *Server) setupTenantClientRoutes() error {
 			return nil, 0, "", fmt.Errorf("upstream HTTP %d", status)
 		}
 		if job.Kind == "voice" {
-			media, err := store.PutMedia(job.UserID, job.KeyID, job.ID, bytes.NewReader(raw), tenantcli.MaxMediaFileSize)
-			if err != nil {
-				return nil, 0, "", fmt.Errorf("cannot store generated voice: %w", err)
-			}
-			out, err := json.Marshal(gin.H{
-				"object": "audio", "media_id": media.ID, "mime": media.MIME,
-				"size": media.Size, "url": "/v1/tenant/media/" + media.ID,
-			})
-			return out, 1, "", err
+			return saveTenantVoiceOutput(store, job, raw)
 		}
 		var response map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &response); err != nil {
@@ -212,17 +211,12 @@ func (s *Server) setupTenantClientRoutes() error {
 	}
 	a := tenantcli.NewAPI(store, executor)
 	a.VoiceAvailable = func() bool {
-		if s.gatewayCore != nil {
-			return false
-		}
 		catalog, err := s.tenantCoreCatalog(context.Background())
 		if err != nil {
 			return false
 		}
 		for _, entry := range catalog {
-			provider, _ := entry["owned_by"].(string)
-			model, _ := entry["id"].(string)
-			if tenantVoiceRouteAvailable(provider, model) {
+			if s.tenantCatalogVoiceAvailable(entry) {
 				return true
 			}
 		}
@@ -258,8 +252,7 @@ func (s *Server) setupTenantClientRoutes() error {
 	return nil
 }
 
-// Voice is deliberately restricted to the speech routes already implemented
-// by the xAI executor. No music provider has been verified yet.
+// tenantVoiceRouteAvailable identifies the legacy xAI speech routes.
 func tenantVoiceRouteAvailable(provider, model string) bool {
 	if provider != "xai" {
 		return false
@@ -273,9 +266,6 @@ func tenantVoiceRouteAvailable(provider, model string) bool {
 }
 
 func (s *Server) tenantVoiceModelReady(provider, model string) bool {
-	if s.gatewayCore != nil || !tenantVoiceRouteAvailable(provider, model) {
-		return false
-	}
 	catalog, err := s.tenantCoreCatalog(context.Background())
 	if err != nil {
 		return false
@@ -284,7 +274,7 @@ func (s *Server) tenantVoiceModelReady(provider, model string) bool {
 		id, _ := entry["id"].(string)
 		owner, _ := entry["owned_by"].(string)
 		if id == model && owner == provider {
-			return true
+			return s.tenantCatalogVoiceAvailable(entry)
 		}
 	}
 	return false
@@ -367,11 +357,13 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			return
 		}
 		providers := make(map[string]string, len(catalog))
+		voiceModels := make(map[string]bool)
 		for _, entry := range catalog {
 			modelID, _ := entry["id"].(string)
 			provider, _ := entry["owned_by"].(string)
 			if modelID != "" {
 				providers[modelID] = provider
+				voiceModels[modelID] = s.tenantCatalogVoiceAvailable(entry)
 			}
 		}
 		for i := range request.Models {
@@ -396,7 +388,7 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "Model này không hỗ trợ endpoint tạo ảnh hiện tại; hãy chọn model ảnh đã xác minh."})
 				return
 			}
-			if request.Models[i].Kind == "voice" && (s.gatewayCore != nil || !tenantVoiceRouteAvailable(provider, request.Models[i].UpstreamModel)) {
+			if request.Models[i].Kind == "voice" && !voiceModels[request.Models[i].UpstreamModel] {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "Model Voice này chưa có adapter tạo giọng nói TTS được xác minh cho API khách hàng."})
 				return
 			}
@@ -512,9 +504,9 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			video := tenantcli.Model{Kind: "video", Provider: provider, UpstreamModel: id, PricingUnit: "request"}
 			availableVideo := s.tenantVideoAvailable(video) || s.tenantVideoRouteAvailable(c.Request.Context(), provider, id)
 			items = append(items, gin.H{"id": id, "provider": provider, "image_generation": tenantImageEndpointSupportsModel(id),
-				"video_generation": availableVideo,
+				"video_generation":        availableVideo,
 				"tenant_video_generation": availableVideo,
-				"tenant_voice_generation": s.gatewayCore == nil && tenantVoiceRouteAvailable(provider, id)})
+				"tenant_voice_generation": s.tenantCatalogVoiceAvailable(item)})
 		}
 		if s.tenantMuseVideoPlugin() != nil {
 			items = append(items, gin.H{"id": museVideoModel, "provider": museVideoProvider,

@@ -131,10 +131,11 @@ func (e *GeminiExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	if opts.Alt == "responses/compact" {
 		return resp, statusErr{code: http.StatusNotImplemented, msg: "/responses/compact not supported"}
 	}
-	if shouldExecuteNativeInteractions(auth, opts) {
+	baseModel := thinking.ParseSuffix(req.Model).ModelName
+	if shouldExecuteNativeInteractions(auth, opts) ||
+		(opts.SourceFormat == sdktranslator.FormatInteractions && registry.IsGeminiInteractionsSpeechModel(baseModel)) {
 		return e.executeInteractions(ctx, auth, req, opts)
 	}
-	baseModel := thinking.ParseSuffix(req.Model).ModelName
 
 	apiKey := geminiAPIKey(auth)
 

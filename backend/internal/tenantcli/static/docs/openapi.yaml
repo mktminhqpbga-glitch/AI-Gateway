@@ -92,7 +92,7 @@ paths:
   /v1/tenant/models/{model}/{kind}/{action}:
     post:
       summary: Submit tenant model job
-      description: Text and image generation are available. Verified image and video adapters accept uploaded reference IDs. Voice generation supports TTS with verified xAI models only. Send {"input":"Xin chào","voice":"eve","response_format":"mp3","task":"tts"} to /v1/tenant/models/{model}/voice/generate. Poll the job ID and download output from its returned media_id. AI music has no verified provider and remains unavailable. Unsupported media models return 501 before submission. Supported xAI, Muse and Vertex AI Veo video routes are available; Veo accepts one PNG/JPEG reference as its opening frame.
+      description: Text and image generation are available. Verified image and video adapters accept uploaded reference IDs. Voice models use configured Gemini Developer API or xAI routes. Gemini TTS accepts {"input":"Xin chào","voice":"Kore","response_format":"wav","task":"tts"}. xAI accepts {"input":"Xin chào","voice":"eve","response_format":"mp3","task":"tts"}. Poll the job ID and download audio from its returned media_id. Unsupported media models return 501 before submission. Supported xAI, Muse and Vertex AI Veo video routes are available. Veo accepts one PNG/JPEG reference as its opening frame.
       security: [{tenantKey: []}]
       parameters:
         - {name: model, in: path, required: true, schema: {type: string}}

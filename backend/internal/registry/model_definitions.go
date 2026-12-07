@@ -24,6 +24,10 @@ const (
 	xaiBuiltinVideo15LiteModelID       = "grok-imagine-video-1.5-lite"
 	xaiBuiltinSpeechModelID            = "grok-tts"
 	xaiBuiltinSpeechVoiceModelID       = "grok-voice-tts-1.0"
+	geminiFlashSpeechModelID           = "gemini-2.5-flash-preview-tts"
+	geminiProSpeechModelID             = "gemini-2.5-pro-preview-tts"
+	geminiFlashInteractionsSpeechID    = "gemini-3.8-flash-tts"
+	geminiLiteInteractionsSpeechID     = "gemini-3.8-flash-lite-tts"
 )
 
 // staticModelsJSON mirrors the top-level structure of models.json.
@@ -57,6 +61,44 @@ func GetCopilotModels() []*ModelInfo {
 // GetGeminiModels returns the standard Gemini model definitions.
 func GetGeminiModels() []*ModelInfo {
 	return cloneModelInfos(getModels().Gemini)
+}
+
+// IsGeminiSpeechModel reports whether a native Gemini API model can synthesize speech.
+func IsGeminiSpeechModel(model string) bool {
+	switch strings.TrimPrefix(model, "models/") {
+	case geminiFlashSpeechModelID, geminiProSpeechModelID:
+		return true
+	default:
+		return IsGeminiInteractionsSpeechModel(model)
+	}
+}
+
+// IsGeminiInteractionsSpeechModel reports whether TTS uses the Interactions API.
+func IsGeminiInteractionsSpeechModel(model string) bool {
+	switch strings.TrimPrefix(model, "models/") {
+	case geminiFlashInteractionsSpeechID, geminiLiteInteractionsSpeechID:
+		return true
+	default:
+		return false
+	}
+}
+
+// WithGeminiSpeechModels makes the Gemini Developer API's speech models
+// available independently of updates to the shared remote model catalog.
+func WithGeminiSpeechModels(models []*ModelInfo) []*ModelInfo {
+	definitions := []struct{ id, label, method string }{
+		{geminiFlashInteractionsSpeechID, "Gemini 3.8 Flash TTS", "interactions"},
+		{geminiLiteInteractionsSpeechID, "Gemini 3.8 Flash-Lite TTS", "interactions"},
+		{geminiFlashSpeechModelID, "Gemini 2.5 Flash TTS", "generateContent"},
+		{geminiProSpeechModelID, "Gemini 2.5 Pro TTS", "generateContent"},
+	}
+	var extras []*ModelInfo
+	for _, model := range definitions {
+		extras = append(extras, &ModelInfo{ID: model.id, Object: "model", OwnedBy: "google", Type: "gemini",
+			DisplayName: model.label, Name: "models/" + model.id, SupportedGenerationMethods: []string{model.method},
+			SupportedInputModalities: []string{"text"}, SupportedOutputModalities: []string{"audio"}})
+	}
+	return upsertModelInfos(models, extras...)
 }
 
 // GetGeminiVertexModels returns Gemini model definitions for Vertex AI.

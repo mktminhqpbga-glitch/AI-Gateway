@@ -194,6 +194,27 @@ hạn luồng tạo video này ở nền tảng Vertex AI.
 
 
 <a id="bat-cap-nhat-tu-web"></a>
+### Tạo giọng nói Gemini trong Voice
+
+Thêm một khóa **Gemini API** trong **AI Provider**. Trong **Khách hàng & API**,
+tải lại danh mục CLI và chọn `gemini-3.8-flash-tts` hoặc
+`gemini-3.8-flash-lite-tts` ở mục **Voice**. Các model Gemini 2.5 Flash/Pro TTS
+cũng dùng được nếu khóa còn quyền. Nếu khóa Gemini có danh sách model riêng,
+thêm ID TTS cần dùng vào danh sách đó. Với Gateway kết nối tới CLIProxyAPI
+riêng, model cần có trong danh mục của CLIProxyAPI. Gemini 3.8 TTS dùng
+Gemini Interactions qua `/v1beta/interactions`.
+
+Cấp quyền route Voice cho khóa khách hàng. Gửi `POST /v1/tenant/models/{id}/voice/generate`
+với `Idempotency-Key` và khóa khách hàng dạng `Authorization: Bearer`, rồi theo
+dõi tác vụ và tải file tại `output.url`. Gemini mặc định dùng giọng `Kore` và
+trả WAV mono 24 kHz. Ví dụ nội dung yêu cầu:
+
+```json
+{"input":"Xin chào, mời bạn nghe phần giới thiệu.","voice":"Kore","response_format":"wav","task":"tts"}
+```
+
+[Tạo giọng nói qua Gemini API](https://ai.google.dev/gemini-api/docs/speech-generation)
+
 ### Bật cập nhật từ web trên Mac hoặc Linux
 
 Nếu trang **Hệ thống** hiện `dev` hoặc `source-…` và yêu cầu bật trình giám sát, hãy chuyển sang cách chạy dưới đây một lần. Chuẩn bị Git, Python 3 và Bun. Dừng tiến trình AI-Gateway cũ đang giữ cổng trước khi chạy lệnh. Từ thư mục repo đang chứa `runtime/config.yaml`:

@@ -138,7 +138,7 @@
     "credit_per_request": "Credit / yêu cầu",
     "cancel": "Hủy",
     "video_notice": "Chọn model video đã cấu hình, chẳng hạn Grok Imagine Video hoặc Veo trên Vertex AI.",
-    "voice_notice": "Chỉ chọn model có adapter tạo giọng nói TTS đã xác minh. Tạo nhạc AI sẽ bật khi có nhà cung cấp phù hợp.",
+    "voice_notice": "Chọn Gemini TTS hoặc xAI TTS từ nguồn đã cấu hình. Gemini trả file WAV.",
     "image_notice": "Chưa có model ảnh được hỗ trợ. Bạn có thể chọn model văn bản.",
     "image_invalid": "Hãy chọn model ảnh được hỗ trợ hoặc để mục ảnh là Chưa cấp.",
     "model_required": "Hãy chọn ít nhất một model.",

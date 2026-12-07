@@ -138,7 +138,7 @@
     "credit_per_request": "Credits / request",
     "cancel": "Cancel",
     "video_notice": "Choose a model with a supported customer video adapter.",
-    "voice_notice": "Выбирайте только модель с проверенным адаптером синтеза речи. Генерация музыки станет доступна после проверки поставщика.",
+    "voice_notice": "Выберите Gemini TTS или xAI TTS из настроенных провайдеров. Gemini возвращает WAV.",
     "image_notice": "No supported image model is available. You can select a text model.",
     "image_invalid": "Select a supported image model or leave image access unassigned.",
     "model_required": "Select at least one model.",
