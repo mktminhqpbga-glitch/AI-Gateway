@@ -36,6 +36,7 @@ settings.local.json
 *.sw?
 
 # CLIProxyAPI runtime data and generated binaries (never publish credentials)
+.env
 backend/auths/
 backend/node_modules/
 backend/.env*

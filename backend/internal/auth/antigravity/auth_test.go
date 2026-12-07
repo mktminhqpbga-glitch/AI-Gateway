@@ -21,7 +21,13 @@ func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func TestBuildAuthURLIncludesAICodeScope(t *testing.T) {
-	parsedURL, err := url.Parse(NewAntigravityAuth(nil, nil).BuildAuthURL("state", "http://localhost/callback"))
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID", "fixture-client")
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET", "fixture-secret")
+	authURL, err := NewAntigravityAuth(nil, nil).BuildAuthURL("state", "http://localhost/callback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsedURL, err := url.Parse(authURL)
 	if err != nil {
 		t.Fatalf("parse auth URL: %v", err)
 	}

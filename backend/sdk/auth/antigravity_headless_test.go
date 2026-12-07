@@ -17,7 +17,14 @@ func (m mockRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	return m(req)
 }
 
+func useFixtureAntigravityOAuthClient(t *testing.T) {
+	t.Helper()
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID", "fixture-antigravity-client")
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET", "fixture-antigravity-secret")
+}
+
 func TestAntigravityConstantsAndURLBuilder(t *testing.T) {
+	useFixtureAntigravityOAuthClient(t)
 	if auth.AntigravityDefaultCallbackPort != 51121 {
 		t.Fatalf("expected callback port 51121, got %d", auth.AntigravityDefaultCallbackPort)
 	}
@@ -73,6 +80,7 @@ func TestAntigravityUserAgent(t *testing.T) {
 }
 
 func TestExchangeAntigravityCode(t *testing.T) {
+	useFixtureAntigravityOAuthClient(t)
 	client := &http.Client{
 		Transport: mockRoundTripper(func(req *http.Request) (*http.Response, error) {
 			if req.Method != http.MethodPost || req.URL.String() != "https://oauth2.googleapis.com/token" {
@@ -80,6 +88,10 @@ func TestExchangeAntigravityCode(t *testing.T) {
 			}
 			bodyBytes, _ := io.ReadAll(req.Body)
 			bodyStr := string(bodyBytes)
+			form, err := url.ParseQuery(bodyStr)
+			if err != nil || form.Get("client_id") != "fixture-antigravity-client" || form.Get("client_secret") != "fixture-antigravity-secret" {
+				t.Fatal("token exchange did not use the configured OAuth client")
+			}
 			if !strings.Contains(bodyStr, "code=auth-code-123") {
 				t.Fatalf("request body missing code: %s", bodyStr)
 			}
@@ -186,6 +198,7 @@ func TestBuildAntigravityAuth(t *testing.T) {
 }
 
 func TestCompleteAntigravityOAuth(t *testing.T) {
+	useFixtureAntigravityOAuthClient(t)
 	client := &http.Client{
 		Transport: mockRoundTripper(func(req *http.Request) (*http.Response, error) {
 			switch {
@@ -233,6 +246,7 @@ func TestCompleteAntigravityOAuth(t *testing.T) {
 }
 
 func TestExchangeAntigravityCodeDefaultRedirectAndErrors(t *testing.T) {
+	useFixtureAntigravityOAuthClient(t)
 	// Verify default redirect URI fallback during exchange
 	var capturedBody string
 	client := &http.Client{
