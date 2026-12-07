@@ -187,8 +187,10 @@ hạn luồng tạo video này ở nền tảng Vertex AI.
 
 ### Cập nhật và khởi động lại trên Codex Cloud
 
-Trong trang **Hệ thống**, **So sánh phiên bản** mở diff giữa commit đang chạy và
-`main` của AI-Gateway. **Cập nhật và khởi động lại** bật khi có commit mới.
+Trong trang **Hệ thống**, **Kiểm tra cập nhật** đọc commit của nhánh đang theo dõi.
+Trình giám sát dùng `main` theo mặc định hoặc nhánh trong biến
+`AI_GATEWAY_UPDATE_BRANCH`. **So sánh phiên bản** mở diff với đích cập nhật.
+**Cập nhật và khởi động lại** bật khi nhánh có commit mới nối tiếp bản đang chạy.
 Luồng này yêu cầu CLIProxyAPI chạy qua trình giám sát cục bộ. Dùng cùng thư mục
 runtime và cấu hình khi cần khởi động lại trình giám sát:
 

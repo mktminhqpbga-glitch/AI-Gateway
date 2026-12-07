@@ -12,6 +12,12 @@ tools_dir=$(realpath "$2")
 runtime=$(realpath "$3")
 config=$(realpath "$4")
 origin=https://github.com/mktminhqpbga-glitch/AI-Gateway.git
+branch=${AI_GATEWAY_UPDATE_BRANCH:-main}
+ref="refs/heads/$branch"
+if [[ ! "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || ! git check-ref-format "$ref"; then
+  printf 'Invalid AI-Gateway update branch: %s\n' "$branch" >&2
+  exit 2
+fi
 export PATH="$tools_dir/bin:$PATH"
 export GOTOOLCHAIN=local GOMODCACHE="$tools_dir/go-mod" GOCACHE="$tools_dir/go-cache" GOPATH="$tools_dir/go-work"
 export BUN_INSTALL_CACHE_DIR="$tools_dir/bun-cache" XDG_CONFIG_HOME="$tools_dir/bun-config"
@@ -28,6 +34,7 @@ child=
 active_stage=
 stage=
 state=idle
+reason=
 if [[ -f "$AI_GATEWAY_UPDATE_DIR/active" ]]; then
   read -r recorded_commit recorded_stage < "$AI_GATEWAY_UPDATE_DIR/active"
   if [[ "$recorded_commit" =~ ^[a-f0-9]{40}$ && "$recorded_stage" =~ ^candidate\.[A-Za-z0-9]+$ &&
@@ -40,8 +47,32 @@ if [[ -f "$AI_GATEWAY_UPDATE_DIR/active" ]]; then
 fi
 
 publish() {
-  printf '{"current":"%s","latest":"%s","state":"%s"}\n' "$current" "$latest" "$state" > "$AI_GATEWAY_UPDATE_DIR/status.tmp"
+  printf '{"current":"%s","latest":"%s","state":"%s","branch":"%s","reason":"%s"}\n' \
+    "$current" "$latest" "$state" "$branch" "$reason" > "$AI_GATEWAY_UPDATE_DIR/status.tmp"
   mv "$AI_GATEWAY_UPDATE_DIR/status.tmp" "$AI_GATEWAY_UPDATE_DIR/status.json"
+}
+
+refresh_latest() {
+  latest=$(timeout 15s git -C "$repo" ls-remote --exit-code "$origin" "$ref" | cut -f1) || latest=
+  if [[ ! "$latest" =~ ^[a-f0-9]{40}$ ]]; then
+    latest=
+    state=blocked
+    reason=source_unavailable
+  elif ! git -C "$repo" cat-file -e "$latest^{commit}" 2>/dev/null &&
+    ! timeout 30s git -C "$repo" fetch --quiet --no-tags --no-write-fetch-head "$origin" "$ref"; then
+    state=blocked
+    reason=source_unavailable
+  elif ! git -C "$repo" cat-file -e "$latest^{commit}" 2>/dev/null; then
+    state=blocked
+    reason=target_changed
+  elif ! git -C "$repo" merge-base --is-ancestor "$current" "$latest"; then
+    state=blocked
+    reason=non_fast_forward
+  elif [[ "$state" == blocked ]]; then
+    state=idle
+    reason=
+  fi
+  publish
 }
 
 stop_child() {
@@ -72,9 +103,9 @@ start_child() {
 
 build_candidate() {
   local target=$1 required_go go_command=go candidate_go installed_go build_date
-  git -C "$repo" fetch --no-tags "$origin" refs/heads/main || return 1
+  timeout 30s git -C "$repo" fetch --no-tags "$origin" "$ref" || return 1
   if [[ "$(git -C "$repo" rev-parse FETCH_HEAD)" != "$target" ]]; then
-    echo 'The main branch advanced after the update check. Check for updates again.' >&2
+    printf 'Branch %s advanced after the update check. Check for updates again.\n' "$branch" >&2
     return 1
   fi
   if ! git -C "$repo" merge-base --is-ancestor "$current" "$target"; then
@@ -113,18 +144,27 @@ start_child "$binary" "$panel"
 next_check=0
 while kill -0 "$child" 2>/dev/null; do
   if (( SECONDS >= next_check )); then
-    latest=$(timeout 15s git -C "$repo" ls-remote --exit-code "$origin" refs/heads/main | cut -f1) || latest=
-    [[ "$latest" =~ ^[a-f0-9]{40}$ ]] || latest=
-    publish
+    refresh_latest
     next_check=$((SECONDS + 30))
   fi
   if [[ -f "$AI_GATEWAY_UPDATE_DIR/request" ]]; then
     IFS= read -r target < "$AI_GATEWAY_UPDATE_DIR/request"
+    if [[ "$state" == blocked ]]; then
+      rm -f "$AI_GATEWAY_UPDATE_DIR/request"
+      continue
+    fi
+    if [[ "$target" != "$latest" || "$target" == "$current" || ! "$target" =~ ^[a-f0-9]{40}$ ]]; then
+      state=failed
+      reason=target_changed
+      publish
+      rm -f "$AI_GATEWAY_UPDATE_DIR/request"
+      continue
+    fi
     state=building
+    reason=
     publish
     stage=$(mktemp -d "$runtime/candidate.XXXXXX")
-    if [[ "$target" == "$latest" && "$target" != "$current" && "$target" =~ ^[a-f0-9]{40}$ ]] &&
-      build_candidate "$target" > "$AI_GATEWAY_UPDATE_DIR/build.log" 2>&1; then
+    if build_candidate "$target" > "$AI_GATEWAY_UPDATE_DIR/build.log" 2>&1; then
       state=restarting
       publish
       stop_child
@@ -141,9 +181,11 @@ while kill -0 "$child" 2>/dev/null; do
         stop_child
         start_child "$binary" "$panel"
         state=failed
+        reason=startup_failed
       fi
     else
       state=failed
+      reason=build_failed
     fi
     [[ "$stage" == "$active_stage" ]] || rm -rf "$stage"
     publish

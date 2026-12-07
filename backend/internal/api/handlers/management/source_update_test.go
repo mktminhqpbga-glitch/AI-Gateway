@@ -1,6 +1,7 @@
 package management
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,42 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+func TestSourceUpdateReportsBlockedBranch(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AI_GATEWAY_UPDATE_DIR", dir)
+	status := sourceUpdateStatus{
+		Current: strings.Repeat("a", 40), Latest: strings.Repeat("b", 40),
+		State: "blocked", Branch: "work", Reason: "non_fast_forward",
+	}
+	data, err := json.Marshal(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "status.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.GET("/", (&Handler{}).SourceUpdate)
+	router.POST("/", (&Handler{}).SourceUpdate)
+	request := func(method, content string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/", strings.NewReader(content))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "127.0.0.1:4567"
+		router.ServeHTTP(recorder, req)
+		return recorder
+	}
+	resp := request(http.MethodGet, "")
+	var received sourceUpdateStatus
+	if err := json.Unmarshal(resp.Body.Bytes(), &received); err != nil || resp.Code != http.StatusOK ||
+		resp.Header().Get("Cache-Control") != "no-store" || received != status {
+		t.Fatalf("unexpected update status HTTP %d, body=%s, err=%v", resp.Code, resp.Body.String(), err)
+	}
+	if resp := request(http.MethodPost, `{"commit":"`+status.Latest+`"}`); resp.Code != http.StatusConflict {
+		t.Fatalf("request for a blocked commit returned HTTP %d", resp.Code)
+	}
+}
 
 func TestSourceUpdateQueuesOnlyTheAdvertisedCommit(t *testing.T) {
 	dir := t.TempDir()

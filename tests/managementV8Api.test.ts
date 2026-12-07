@@ -23,6 +23,36 @@ const mock = (
 afterEach(() => spies.splice(0).forEach((spy) => spy.mockRestore()));
 
 describe('v8 management API contracts', () => {
+  test('source builds check the deployed branch and never compare a commit with a release tag', async () => {
+    const source = {
+      state: 'idle',
+      branch: 'work',
+      current: 'eb4d01f' + '1'.repeat(33),
+      latest: '2'.repeat(40),
+    };
+    const get = mock('get', source);
+    expect(await versionApi.checkForUpdate('work-eb4d01f')).toEqual({ type: 'source', source });
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenLastCalledWith('/server/source-update', { timeout: 4000 });
+
+    get.mockRejectedValue({ status: 404 });
+    expect(await versionApi.checkForUpdate('work-eb4d01f')).toEqual({ type: 'unmanaged-source' });
+    expect(get).toHaveBeenCalledTimes(2);
+
+    get.mockRejectedValueOnce({ status: 503 });
+    await expect(versionApi.checkForUpdate('v8.0.0')).rejects.toEqual({ status: 503 });
+    expect(get).toHaveBeenCalledTimes(3);
+  });
+
+  test('an installed release checks release tags when the source endpoint is absent', async () => {
+    const release = { 'latest-version': 'v8.1.0' };
+    const get = mock('get', release);
+    get.mockRejectedValueOnce({ status: 404 });
+    expect(await versionApi.checkForUpdate('v8.0.0')).toEqual({ type: 'release', release });
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(get).toHaveBeenLastCalledWith('/server/latest-version');
+  });
+
   test('client keys read direct lists and replace whole lists for update/delete', async () => {
     const get = mock('get', ['first', 'second']);
     const put = mock('put');
