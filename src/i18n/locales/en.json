@@ -1195,6 +1195,7 @@
     "login_proxy_label": "Proxy for new logins",
     "login_proxy_placeholder": "socks5://user:pass@host:port",
     "login_proxy_clear": "Clear",
+    "antigravity_client_not_configured": "Set the Antigravity OAuth client ID and secret in the Gateway runtime environment, then restart Gateway.",
     "login_proxy_invalid": "Invalid proxy URL. Use http, https, socks5 or socks5h with a host (socks5 needs a port), and no path or query.",
     "login_proxy_in_use": "Signing in through proxy",
     "sign_up_prompt": "No account yet?",

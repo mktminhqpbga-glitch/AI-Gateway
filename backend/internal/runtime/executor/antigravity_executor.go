@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -1240,7 +1239,3 @@ func antigravityRedirectOriginPort(u *url.URL) string {
 
 // SupportsApplyPatch reports the actual executor contract, independent of its provider name.
 func (e *AntigravityExecutor) SupportsApplyPatch() bool { return e != nil }
-
-var antigravityClientID = os.Getenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID")
-
-var antigravityClientSecret = os.Getenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET")

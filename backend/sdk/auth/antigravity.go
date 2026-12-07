@@ -55,6 +55,12 @@ func (AntigravityAuthenticator) Login(ctx context.Context, cfg *config.Config, o
 		return nil, fmt.Errorf("antigravity: failed to generate state: %w", err)
 	}
 
+	redirectURI := fmt.Sprintf("http://localhost:%d/oauth-callback", callbackPort)
+	authURL, err := authSvc.BuildAuthURL(state, redirectURI)
+	if err != nil {
+		return nil, err
+	}
+
 	srv, port, cbChan, errServer := startAntigravityCallbackServer(callbackPort)
 	if errServer != nil {
 		return nil, fmt.Errorf("antigravity: failed to start callback server: %w", errServer)
@@ -64,9 +70,6 @@ func (AntigravityAuthenticator) Login(ctx context.Context, cfg *config.Config, o
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
 	}()
-
-	redirectURI := fmt.Sprintf("http://localhost:%d/oauth-callback", port)
-	authURL := authSvc.BuildAuthURL(state, redirectURI)
 
 	if !opts.NoBrowser {
 		fmt.Println("Opening browser for antigravity authentication")
@@ -308,9 +311,11 @@ func AntigravityRequestUserAgent(userAgent string) string {
 
 // BuildAntigravityAuthURL generates the OAuth authorization URL for Antigravity.
 // If redirectURI is empty, the default loopback callback URI is used.
+// It returns an empty string when the runtime OAuth client is not configured.
 func BuildAntigravityAuthURL(state, redirectURI string) string {
 	authSvc := antigravity.NewAntigravityAuth(nil, nil)
-	return authSvc.BuildAuthURL(state, redirectURI)
+	authURL, _ := authSvc.BuildAuthURL(state, redirectURI)
+	return authURL
 }
 
 // ExchangeAntigravityCode exchanges an authorization code for access and refresh tokens.

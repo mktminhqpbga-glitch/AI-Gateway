@@ -1186,6 +1186,7 @@
     "login_proxy_label": "新登入使用的代理",
     "login_proxy_placeholder": "socks5://user:pass@host:port",
     "login_proxy_clear": "清除",
+    "antigravity_client_not_configured": "請在閘道執行環境中設定 Antigravity OAuth 的用戶端 ID 和密鑰，然後重新啟動閘道。",
     "login_proxy_invalid": "代理 URL 無效。請使用 http、https、socks5 或 socks5h 並填寫主機（socks5 需要連接埠），不能包含路徑或查詢參數。",
     "login_proxy_in_use": "本次登入透過代理",
     "sign_up_prompt": "還沒有帳號？",

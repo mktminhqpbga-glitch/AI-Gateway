@@ -7,12 +7,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/MoeForge/moego/json"
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -545,14 +545,15 @@ func (h *Handler) refreshAntigravityOAuthAccessToken(ctx context.Context, auth *
 	if refreshToken == "" {
 		return "", fmt.Errorf("antigravity refresh token missing")
 	}
+	clientID, clientSecret := antigravity.OAuthClientCredentials()
 
 	tokenURL := strings.TrimSpace(antigravityOAuthTokenURL)
 	if tokenURL == "" {
 		tokenURL = "https://oauth2.googleapis.com/token"
 	}
 	form := url.Values{}
-	form.Set("client_id", antigravityOAuthClientID)
-	form.Set("client_secret", antigravityOAuthClientSecret)
+	form.Set("client_id", clientID)
+	form.Set("client_secret", clientSecret)
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", refreshToken)
 
@@ -1014,7 +1015,3 @@ func buildProxyTransport(proxyStr string) *http.Transport {
 	}
 	return transport
 }
-
-var antigravityOAuthClientID = os.Getenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID")
-
-var antigravityOAuthClientSecret = os.Getenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET")

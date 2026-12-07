@@ -1093,6 +1093,7 @@
     "login_proxy_label": "Proxy cho các lần đăng nhập mới",
     "login_proxy_placeholder": "socks5://user:pass@host:port",
     "login_proxy_clear": "Xóa",
+    "antigravity_client_not_configured": "Hãy cấu hình Client ID và Client Secret của Antigravity OAuth trong môi trường chạy Gateway hoặc tệp .env, rồi khởi động lại Gateway.",
     "login_proxy_invalid": "URL proxy không hợp lệ. Hãy dùng http, https, socks5 hoặc socks5h kèm máy chủ (socks5 cần cổng), không có đường dẫn hay tham số truy vấn.",
     "login_proxy_in_use": "Đang đăng nhập qua proxy",
     "sign_up_prompt": "Chưa có tài khoản?",

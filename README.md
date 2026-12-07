@@ -9,7 +9,12 @@ Repository này lưu **mã nguồn** của hệ thống quản trị CPAMC và b
 - **Build backend:** `cd backend && go build -o cli-proxy-api ./cmd/server` (cấu hình và dữ liệu chạy phải quản lý riêng, **không commit**).
 - **Toonflow:** Chọn Local hoặc Proxy HTTPS và dùng cùng commit cho plugin và backend. [Cấu hình và đóng gói Toonflow](integrations/toonflow/README.md#cùng-một-commit-cho-local-và-proxy)
 
-**OAuth Antigravity:** bản nguồn GitHub không chứa client credential viết cứng. Nếu cần tính năng này, cấu hình `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID` và `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET` trong **môi trường chạy riêng**, không đưa giá trị vào Git.
+**OAuth Antigravity:** đặt `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID` và
+`CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET` của OAuth client được cấp quyền trong
+môi trường của tiến trình Gateway hoặc trong tệp `.env` tại thư mục Gateway
+được khởi chạy. Nếu dùng trình giám sát, đặt tệp tại `runtime/.env` của lần
+triển khai đó. Dùng client hỗ trợ callback `http://localhost:51121/oauth-callback`
+rồi khởi động lại Gateway và bắt đầu phiên đăng nhập mới.
 
 **Bảo mật:** không đưa API Key, cookie, OAuth credentials, cấu hình `config.yaml` thực, tenant database hoặc dữ liệu runtime lên GitHub. Đây là mã nguồn, **không phải bản sao dữ liệu máy Mac**.
 

@@ -1195,6 +1195,7 @@
     "login_proxy_label": "Yeni girişler için proxy",
     "login_proxy_placeholder": "socks5://user:pass@host:port",
     "login_proxy_clear": "Temizle",
+    "antigravity_client_not_configured": "Gateway çalışma ortamında Antigravity OAuth istemci kimliğini ve gizli anahtarını ayarlayın, ardından Gateway’i yeniden başlatın.",
     "login_proxy_invalid": "Geçersiz proxy URL'si. Bir ana bilgisayarla birlikte http, https, socks5 veya socks5h kullanın (socks5 için port gerekir); yol veya sorgu eklemeyin.",
     "login_proxy_in_use": "Giriş proxy üzerinden yapılıyor",
     "sign_up_prompt": "Henüz Hesap Yok Mu?",

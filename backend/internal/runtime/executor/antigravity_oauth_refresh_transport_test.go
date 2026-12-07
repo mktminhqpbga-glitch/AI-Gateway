@@ -34,6 +34,8 @@ type capturedOAuthRefreshRequest struct {
 
 func startAntigravityOAuthRefreshTLSServer(t *testing.T, enableHTTP2 bool) (*httptest.Server, *[]capturedOAuthRefreshRequest, *sync.Mutex, <-chan string) {
 	t.Helper()
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID", "fixture-antigravity-client")
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET", "fixture-antigravity-secret")
 
 	var mu sync.Mutex
 	var captured []capturedOAuthRefreshRequest
@@ -41,6 +43,12 @@ func startAntigravityOAuthRefreshTLSServer(t *testing.T, enableHTTP2 bool) (*htt
 	closedCh := make(chan string, 16)
 
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil || r.Form.Get("client_id") != "fixture-antigravity-client" ||
+			r.Form.Get("client_secret") != "fixture-antigravity-secret" {
+			t.Error("token refresh did not use the configured OAuth client")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		mu.Lock()
 		rec := capturedOAuthRefreshRequest{
 			proto:            r.Proto,

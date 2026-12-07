@@ -1,7 +1,11 @@
 // Package antigravity provides OAuth2 authentication functionality for the Antigravity provider.
 package antigravity
 
-import "os"
+import (
+	"errors"
+	"os"
+	"strings"
+)
 
 // OAuth client credentials and configuration
 const (
@@ -32,6 +36,11 @@ const (
 	APIVersion       = "v1internal"
 )
 
-var ClientID = os.Getenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID")
+var ErrOAuthClientNotConfigured = errors.New("Antigravity OAuth requires CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID and CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET in the Gateway runtime environment")
 
-var ClientSecret = os.Getenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET")
+// OAuthClientCredentials reads runtime settings after the launcher has loaded .env.
+func OAuthClientCredentials() (clientID, clientSecret string) {
+	clientID = strings.TrimSpace(os.Getenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID"))
+	clientSecret = strings.TrimSpace(os.Getenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET"))
+	return clientID, clientSecret
+}

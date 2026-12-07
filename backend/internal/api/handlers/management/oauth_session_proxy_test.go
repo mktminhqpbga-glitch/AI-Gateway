@@ -538,8 +538,8 @@ type proxyTestAntigravityOAuthService struct {
 	baseURL string
 }
 
-func (s *proxyTestAntigravityOAuthService) BuildAuthURL(state, _ string) string {
-	return s.baseURL + "/auth?state=" + state
+func (s *proxyTestAntigravityOAuthService) BuildAuthURL(state, _ string) (string, error) {
+	return s.baseURL + "/auth?state=" + state, nil
 }
 
 func (s *proxyTestAntigravityOAuthService) ExchangeCodeForTokens(ctx context.Context, code, _ string) (*antigravity.TokenResponse, error) {
