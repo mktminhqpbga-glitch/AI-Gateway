@@ -8,6 +8,7 @@ Repository này lưu **mã nguồn** của hệ thống quản trị CPAMC và b
 - **Build UI:** `bun install && bun run build`; sau đó chép `dist/index.html` vào thư mục `static/management.html` của CLIProxyAPI runtime.
 - **Build backend:** dùng Go 1.26.11 trở lên và chạy `cd backend && go build -o cli-proxy-api ./cmd/server`. Quản lý cấu hình và dữ liệu chạy trong runtime riêng.
 - **Toonflow:** Dùng cùng commit cho plugin và backend. [Cấu hình Toonflow](integrations/toonflow/README.md).
+- **3proxy:** Tùy chọn dùng SOCKS5 nội bộ cho kết nối tới nhà cung cấp và Muse Video. [Cấu hình 3proxy](integrations/3proxy/README.md).
 
 **OAuth Antigravity:** đặt `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID` và
 `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET` của OAuth client được cấp quyền trong
