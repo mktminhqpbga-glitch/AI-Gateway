@@ -276,6 +276,129 @@ func TestGatewayPKCEMissingRuntimeOAuthClient(t *testing.T) {
 test_paths.append(regression_path)
 subprocess.run(["git", "add", "--", *test_paths], check=True)
 
+
+# An early return on a terminal refresh error used to bypass the ordinary
+# 401 cleanup path. Evict the rejected credential's idle pool on failed
+# force-refresh, including failures returned before the normal error handler.
+# Preserve the successful retry path and all existing auth/policy checks.
+def refresh_cleanup(s):
+    s = replace_once(s,
+        "func (e *AntigravityExecutor) forceRefreshAntigravityTokenOn401(ctx context.Context, auth *cliproxyauth.Auth, usingAICode bool, rejectedToken string) (string, *cliproxyauth.Auth, error) {",
+        """func (e *AntigravityExecutor) forceRefreshAntigravityTokenOn401(ctx context.Context, auth *cliproxyauth.Auth, usingAICode bool, rejectedToken string) (_ string, _ *cliproxyauth.Auth, err error) {
+	defer func() {
+		if err != nil && auth != nil {
+			closeAntigravityAuthIdleTransports(auth)
+		}
+	}()""")
+    # The AICode executor uses the shared form directly, not the checked SDK
+    # request builder. Guard that entry point too.
+    return replace_once(s, "\tform := sdkauth.AntigravityAICodeGrantForm(refreshToken)\n",
+        """	form := sdkauth.AntigravityAICodeGrantForm(refreshToken)
+	if form.Get("client_id") == "" || form.Get("client_secret") == "" {
+		return nil, antigravity.ErrOAuthClientNotConfigured
+	}
+""")
+auth_executor_path = prefix + "internal/runtime/executor/antigravity_executor_auth.go"
+edit(auth_executor_path, refresh_cleanup)
+
+# The two issue7882 suites exercise a real LOCAL keep-alive connection.
+# Mock only OAuth using a request-scoped transport wrapper; leave the local
+# pooled transport intact so the TCP-reuse and eviction assertions remain real.
+# Do not contact Google's token endpoint with fixture credentials.
+def issue7882(s):
+    s = replace_once(s, '\t"net/http/httptest"\n', '\t"net/http/httptest"\n\t"net/url"\n\t"strings"\n\t"sync/atomic"\n')
+    s = replace_once(s, '\tsdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"\n',
+        '\t"github.com/router-for-me/CLIProxyAPI/v8/sdk/httptransport"\n\tsdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"\n')
+    helper = """// issue7882OfflineContext keeps connection pool tests local and models a
+// terminal invalid_client refresh response without a real OAuth request.
+func issue7882OfflineContext(t *testing.T, baseURL string, calls *atomic.Int32) context.Context {
+	t.Helper()
+	local, err := url.Parse(baseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return httptransport.WithDecorator(context.Background(), func(next http.RoundTripper) http.RoundTripper {
+		return roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				calls.Add(1)
+				return &http.Response{
+					StatusCode: http.StatusUnauthorized,
+					Header: http.Header{"Content-Type": []string{"application/json"}},
+					Body: io.NopCloser(strings.NewReader(`{"error":"invalid_client"}`)),
+				}, nil
+			}
+			if req.URL.Scheme != local.Scheme || req.URL.Host != local.Host {
+				return nil, errors.New("unexpected external request in issue7882 test")
+			}
+			return next.RoundTrip(req)
+		})
+	})
+}
+
+"""
+    # (The raw Go JSON string is a test fixture.)
+    anchor = "func TestAntigravityIssue7882_EvictsIdleConnectionsOnMidStream403And401"
+    pos = s.index(anchor)
+    s = s[:pos] + helper + s[pos:]
+    first = s.index(anchor)
+    second = s.index("func TestAntigravityIssue7882_EvictsIdleTransportsOnHTTP401AcrossPaths", first)
+    a = s[first:second]
+    a = replace_once(a, "\t\t\t\tdefer server.Close()\n", "\t\t\t\tdefer server.Close()\n\t\t\t\tvar refreshCalls atomic.Int32\n\t\t\t\tctx := issue7882OfflineContext(t, server.URL, &refreshCalls)\n")
+    a = a.replace("exec.ExecuteStream(context.Background(),", "exec.ExecuteStream(ctx,").replace("exec.Execute(context.Background(),", "exec.Execute(ctx,")
+    a = replace_once(a, "\t\t\t\terrMid := runOnce()\n", """				errMid := runOnce()
+				if mode == "stream" && tc.wantCode == http.StatusUnauthorized && !tc.emitPartialFirst && refreshCalls.Load() != 1 {
+					t.Fatalf("refresh calls = %d, want 1 before first byte", refreshCalls.Load())
+				}
+""")
+    b = s[second:]
+    b = replace_once(b, "\t\t\tdefer server.Close()\n", "\t\t\tdefer server.Close()\n\t\t\tvar refreshCalls atomic.Int32\n\t\t\tctx := issue7882OfflineContext(t, server.URL, &refreshCalls)\n")
+    for method in ("Execute", "ExecuteStream", "CountTokens"):
+        b = b.replace("exec." + method + "(context.Background(),", "exec." + method + "(ctx,")
+    b = replace_once(b, "\t\t\tvar sErr statusErr\n", """			if refreshCalls.Load() != 1 {
+				t.Fatalf("%s refresh calls = %d, want 1", pathName, refreshCalls.Load())
+			}
+			var sErr statusErr
+""")
+    return s[:first] + a + b
+
+issue_path = prefix + "internal/runtime/executor/antigravity_executor_issue7882_test.go"
+edit(issue_path, issue7882)
+
+# Missing runtime credentials must also stop direct AICode token exchange.
+guard_path = prefix + "internal/runtime/executor/gateway_aicode_runtime_oauth_test.go"
+write(guard_path, """package executor
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+)
+
+func TestGatewayAICodeMissingRuntimeOAuthClient(t *testing.T) {
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID", "fixture-client")
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET", "")
+	called := false
+	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		called = true
+		return nil, errors.New("unexpected request")
+	})))
+	exec := NewAntigravityExecutor(&config.Config{})
+	auth := &cliproxyauth.Auth{ID: "gateway-missing-oauth"}
+	if _, err := exec.exchangeAICodeAccessToken(ctx, auth, "fixture-refresh"); !errors.Is(err, antigravity.ErrOAuthClientNotConfigured) {
+		t.Fatalf("expected runtime OAuth configuration error, got %v", err)
+	}
+	if called {
+		t.Fatal("unexpected network call with missing OAuth credentials")
+	}
+}
+""")
+subprocess.run(["git", "add", "--", auth_executor_path, issue_path, guard_path], check=True)
+
 # Fail loudly on any unknown reference. Existing custom test changes were
 # merged by git's three-way application and must not be discarded.
 for path in expected:
