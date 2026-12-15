@@ -193,6 +193,89 @@ def stream(s):
     return s[:start] + block + s[end:]
 edit(prefix + "sdk/cliproxy/auth/conductor_stream.go", stream)
 
+
+# Adapt the upstream PKCE and AICode tests to our runtime-only credentials
+# without dropping their original assertions or using any actual credentials.
+def pkce_test(s):
+    s = replace_once(s, "func TestAntigravityAuthURLAndExchangePKCES256(t *testing.T) {\n",
+        """func TestAntigravityAuthURLAndExchangePKCES256(t *testing.T) {
+	const fixtureClientID = "fixture-pkce-client"
+	const fixtureClientSecret = "fixture-pkce-secret"
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID", fixtureClientID)
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET", fixtureClientSecret)
+""")
+    # Only replace the legacy constant references, not the fixture identifiers.
+    s = re.sub(r"\bClientID\b", "fixtureClientID", s)
+    s = re.sub(r"\bClientSecret\b", "fixtureClientSecret", s)
+    return replace_once(s, '\tlegacyURL, errLegacy := url.Parse(authSvc.BuildAuthURL(state, ""))',
+        """	rawLegacyURL, errBuildLegacy := authSvc.BuildAuthURL(state, "")
+	if errBuildLegacy != nil {
+		t.Fatalf("BuildAuthURL() error: %v", errBuildLegacy)
+	}
+	legacyURL, errLegacy := url.Parse(rawLegacyURL)""")
+
+def aicode_test(s):
+    s = replace_once(s, "func TestMintAICodeAccessTokenDownscopedFormAndCache(t *testing.T) {\n",
+        """func TestMintAICodeAccessTokenDownscopedFormAndCache(t *testing.T) {
+	const fixtureClientID = "fixture-aicode-client"
+	const fixtureClientSecret = "fixture-aicode-secret"
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID", fixtureClientID)
+	t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET", fixtureClientSecret)
+""")
+    s = replace_once(s, "antigravity.ClientID", "fixtureClientID")
+    return replace_once(s, "antigravity.ClientSecret", "fixtureClientSecret")
+
+test_paths = [
+    prefix + "internal/auth/antigravity/auth_pkce_test.go",
+    prefix + "internal/runtime/executor/antigravity_aicode_token_test.go",
+]
+edit(test_paths[0], pkce_test)
+edit(test_paths[1], aicode_test)
+
+# Explicitly test that missing OAuth credentials prevent URL creation and
+# outbound exchange, rather than only testing a configured happy path.
+regression_path = prefix + "internal/auth/antigravity/gateway_runtime_pkce_test.go"
+write(regression_path, """package antigravity
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+)
+
+func TestGatewayPKCEMissingRuntimeOAuthClient(t *testing.T) {
+	for _, tc := range []struct { name, id, secret string }{
+		{"missing both", "", ""},
+		{"missing client ID", "", "fixture-secret"},
+		{"missing secret", "fixture-client", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID", tc.id)
+			t.Setenv("CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET", tc.secret)
+			called := false
+			client := &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
+				called = true
+				return nil, errors.New("unexpected outbound request")
+			})}
+			auth := NewAntigravityAuth(nil, client)
+			if u, err := auth.BuildAuthURLWithPKCEChecked("state", "", "challenge"); u != "" || !errors.Is(err, ErrOAuthClientNotConfigured) {
+				t.Fatalf("PKCE URL must fail without runtime credentials: %q %v", u, err)
+			}
+			if u := auth.BuildAuthURLWithPKCE("state", "", "challenge"); u != "" {
+				t.Fatal("unchecked compatibility wrapper returned a URL without credentials")
+			}
+			if _, err := auth.ExchangeCodeForTokensWithPKCE(context.Background(), "code", "", "verifier"); !errors.Is(err, ErrOAuthClientNotConfigured) {
+				t.Fatalf("exchange must fail without runtime credentials: %v", err)
+			}
+			if called { t.Fatal("exchange attempted network without runtime credentials") }
+		})
+	}
+}
+""")
+test_paths.append(regression_path)
+subprocess.run(["git", "add", "--", *test_paths], check=True)
+
 # Fail loudly on any unknown reference. Existing custom test changes were
 # merged by git's three-way application and must not be discarded.
 for path in expected:
