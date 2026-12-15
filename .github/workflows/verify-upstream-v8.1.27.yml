@@ -38,22 +38,34 @@ jobs:
           mapfile -t paths < <(git ls-tree --name-only 08c9b5bb19cced4da941b9b90afb79039c269401:backend)
           git diff --binary --full-index --no-renames refs/upstream/v8.1.8 refs/upstream/v8.1.27 -- "${paths[@]}" > "$RUNNER_TEMP/upstream-report/upstream.patch"
           if ! git apply --3way --index --directory=backend "$RUNNER_TEMP/upstream-report/upstream.patch" > "$RUNNER_TEMP/upstream-report/apply.log" 2>&1; then
-            cat "$RUNNER_TEMP/upstream-report/apply.log"
-            git status --short > "$RUNNER_TEMP/upstream-report/status.txt"
-            git diff --name-only --diff-filter=U | tee "$RUNNER_TEMP/upstream-report/conflicts.txt"
-            git diff --cc > "$RUNNER_TEMP/upstream-report/conflicts.diff"
-            exit 1
+            git show "$GITHUB_SHA:scripts/resolve-upstream-v8.1.27.py" > "$RUNNER_TEMP/resolve-upstream.py"
+            if ! python3 "$RUNNER_TEMP/resolve-upstream.py"; then
+              git status --short > "$RUNNER_TEMP/upstream-report/status.txt"
+              git diff --name-only --diff-filter=U | tee "$RUNNER_TEMP/upstream-report/conflicts.txt"
+              git diff --cc > "$RUNNER_TEMP/upstream-report/conflicts.diff"
+              exit 1
+            fi
           fi
+          git grep -n -E 'antigravity\.(ClientID|ClientSecret)|antigravityClient(ID|Secret)' -- backend || true
           test -z "$(git ls-files -u)"
           git diff --cached --check
           git diff --cached --stat | tee "$RUNNER_TEMP/upstream-report/stat.txt"
           git diff --cached --name-only | awk '!/^backend\//{print "Unexpected change: " $0; bad=1} END {exit bad}'
-          git diff --cached --binary > "$RUNNER_TEMP/upstream-report/candidate.patch"
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
+      - name: Format resolved Go files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --cached --name-only --diff-filter=AM -z -- 'backend/*.go' | xargs -0 -r gofmt -w
+          git add -u -- backend
+          git diff --cached --check
       - name: Backend build and tests
+        env:
+          CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID: fixture-client
+          CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET: fixture-secret
         working-directory: backend
         shell: bash
         run: |
@@ -77,6 +89,7 @@ jobs:
         run: |
           set -euo pipefail
           git diff --exit-code
+          git diff --cached --binary > "$RUNNER_TEMP/upstream-report/candidate.patch"
           test -z "$(git ls-files -u)"
           git diff --cached --name-only | awk '!/^backend\//{print "Unexpected change: " $0; bad=1} END {exit bad}'
           git config user.name "github-actions[bot]"
