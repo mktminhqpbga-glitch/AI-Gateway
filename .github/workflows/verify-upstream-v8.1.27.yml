@@ -1,0 +1,92 @@
+name: Verify upstream CLIProxyAPI v8.1.27
+
+on:
+  push:
+    branches:
+      - integration/cliproxyapi-v8.1.27
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cliproxyapi-upstream-v8-1-27
+  cancel-in-progress: false
+
+jobs:
+  integrate-and-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1a1f84838dda181d33e7c8ae1fedf1bc05d62169
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify pinned upstream refs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags https://github.com/router-for-me/CLIProxyAPI.git refs/tags/v8.1.8:refs/upstream/v8.1.8 refs/tags/v8.1.27:refs/upstream/v8.1.27
+          test "$(git rev-parse refs/upstream/v8.1.8^{commit})" = dbe641f286a489ecb39e3c041c554371e6add864
+          test "$(git rev-parse refs/upstream/v8.1.27^{commit})" = 466d4c96b57575601b078317a09e5ee12a142f54
+          git merge-base --is-ancestor refs/upstream/v8.1.8 refs/upstream/v8.1.27
+      - name: Three-way integration of vendored backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/upstream-report"
+          mapfile -t paths < <(git ls-tree --name-only 08c9b5bb19cced4da941b9b90afb79039c269401:backend)
+          git diff --binary --full-index --no-renames refs/upstream/v8.1.8 refs/upstream/v8.1.27 -- "${paths[@]}" > "$RUNNER_TEMP/upstream-report/upstream.patch"
+          if ! git apply --3way --index --directory=backend "$RUNNER_TEMP/upstream-report/upstream.patch" > "$RUNNER_TEMP/upstream-report/apply.log" 2>&1; then
+            cat "$RUNNER_TEMP/upstream-report/apply.log"
+            git status --short > "$RUNNER_TEMP/upstream-report/status.txt"
+            git diff --name-only --diff-filter=U | tee "$RUNNER_TEMP/upstream-report/conflicts.txt"
+            git diff --cc > "$RUNNER_TEMP/upstream-report/conflicts.diff"
+            exit 1
+          fi
+          test -z "$(git ls-files -u)"
+          git diff --cached --check
+          git diff --cached --stat | tee "$RUNNER_TEMP/upstream-report/stat.txt"
+          git diff --cached --name-only | awk '!/^backend\//{print "Unexpected change: " $0; bad=1} END {exit bad}'
+          git diff --cached --binary > "$RUNNER_TEMP/upstream-report/candidate.patch"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Backend build and tests
+        working-directory: backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/cli-proxy-api" ./cmd/server
+          go test ./... -count=1 -timeout=10m
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.3'
+      - name: Frontend regression suite
+        run: |
+          bun install --frozen-lockfile
+          bun run verify
+      - name: Check unchanged custom source and publish candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code
+          test -z "$(git ls-files -u)"
+          git diff --cached --name-only | awk '!/^backend\//{print "Unexpected change: " $0; bad=1} END {exit bad}'
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(core): integrate CLIProxyAPI v8.1.27"
+          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin HEAD:refs/heads/integration/cliproxyapi-v8.1.27-candidate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upstream-integration-report
+          path: ${{ runner.temp }}/upstream-report/
+          if-no-files-found: ignore
+          retention-days: 7
