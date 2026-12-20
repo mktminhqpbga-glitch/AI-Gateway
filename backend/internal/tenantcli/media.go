@@ -45,6 +45,9 @@ func mediaMIME(sniff []byte) string {
 func (s *Store) mediaDir() string { return filepath.Join(filepath.Dir(s.path), "media") }
 
 func (s *Store) PutMedia(userID, keyID, jobID string, body io.Reader, maxSize int64) (Media, error) {
+	return s.putMedia(userID, keyID, jobID, body, maxSize, false)
+}
+func (s *Store) putMedia(userID, keyID, jobID string, body io.Reader, maxSize int64, videoSource bool) (Media, error) {
 	s.mediaMu.Lock()
 	defer s.mediaMu.Unlock()
 	if userID == "" || keyID == "" || body == nil || maxSize <= 0 || maxSize > MaxMediaFileSize {
@@ -75,7 +78,7 @@ func (s *Store) PutMedia(userID, keyID, jobID string, body io.Reader, maxSize in
 		return Media{}, err
 	}
 	mime := mediaMIME(sniff[:count])
-	if mime == "" || jobID == "" && !strings.HasPrefix(mime, "image/") {
+	if mime == "" || jobID == "" && !strings.HasPrefix(mime, "image/") && !(videoSource && mime == "video/mp4") {
 		return Media{}, ErrInvalid
 	}
 	if err := tmp.Sync(); err != nil {
@@ -148,10 +151,15 @@ func (s *Store) pruneMedia(now time.Time, limit int64) error {
 				return nil
 			}
 			var input struct {
-				References []string `json:"references"`
+				Source     json.RawMessage `json:"source_media_id"`
+				References []string        `json:"references"`
 			}
 			if len(job.Input) > 0 && json.Unmarshal(job.Input, &input) != nil {
 				return ErrInvalid
+			}
+			var source string
+			if job.Snapshot.Provider == MuseProvider && json.Unmarshal(input.Source, &source) == nil && source != "" {
+				activeRefs[source] = true
 			}
 			for _, id := range input.References {
 				activeRefs[id] = true

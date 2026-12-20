@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { Studio } from './Studio';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   IconBot,
@@ -123,6 +124,7 @@ function AgentRooms({ origin }: { origin: string }) {
   const [name, setName] = useState('');
   const [keyInput, setKeyInput] = useState('');
   const [key, setKey] = useState('');
+  const [session, setSession] = useState(0);
   const [models, setModels] = useState<AgentModel[]>([]);
   const [prompt, setPrompt] = useState('');
   const [video, setVideo] = useState<File>();
@@ -150,7 +152,7 @@ function AgentRooms({ origin }: { origin: string }) {
   const room = rooms.find((item) => item.id === roomId);
   const selection = room?.selection ?? {};
   const approval = approvals[roomId];
-  const client = createAgentClient(origin, key);
+  const client = useMemo(() => createAgentClient(origin, key), [origin, key]);
 
   useEffect(() => {
     if (followTranscript.current && transcript.current) {
@@ -195,6 +197,7 @@ function AgentRooms({ origin }: { origin: string }) {
       setReferences([]);
       setModels(next);
       setKey(secret);
+      setSession((previous) => previous + 1);
       setKeyInput('');
       if (!next.length) setError(t('agent.noModels'));
     } catch (reason) {
@@ -526,6 +529,7 @@ function AgentRooms({ origin }: { origin: string }) {
           <p>{t('agent.description')}</p>
         </div>
       </header>
+      {key && <Studio key={session} client={client} models={models} />}
       <div className={key ? styles.workspace : styles.welcome}>
         {!key ? (
           <div className={styles.emptyState}>

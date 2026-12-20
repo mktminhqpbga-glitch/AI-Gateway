@@ -196,6 +196,14 @@ func (a *API) rateLimit(c *gin.Context) bool {
 		sendError(c, ErrUnauthorized)
 		return false
 	}
+	if a.allowRequest(identity) {
+		return true
+	}
+	c.Header("Retry-After", "60")
+	sendError(c, ErrQuota)
+	return false
+}
+func (a *API) allowRequest(identity *Identity) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
@@ -209,8 +217,6 @@ func (a *API) rateLimit(c *gin.Context) bool {
 	}
 	if int64(len(filtered)) >= identity.Key.RequestsPerMinute {
 		a.rate[identity.Key.ID] = filtered
-		c.Header("Retry-After", "60")
-		sendError(c, ErrQuota)
 		return false
 	}
 	a.rate[identity.Key.ID] = append(filtered, now)
@@ -763,6 +769,9 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 }
 func (a *API) ClientRoutes(g *gin.RouterGroup) {
 	g.Use(a.clientAudit(), a.clientAuth())
+	a.teamRoutes(g)
+	a.projectRoutes(g)
+	a.toolRoutes(g)
 	g.POST("/media", func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, MaxMediaReferenceBytes+1024*1024)
 		file, _, err := c.Request.FormFile("file")
@@ -772,7 +781,7 @@ func (a *API) ClientRoutes(g *gin.RouterGroup) {
 		}
 		defer file.Close()
 		identity := a.id(c)
-		item, err := a.Store.PutMedia(identity.User.ID, identity.Key.ID, "", file, MaxMediaReferenceBytes)
+		item, err := a.Store.putMedia(identity.User.ID, identity.Key.ID, "", file, MaxMediaReferenceBytes, a.Store.HasMuseKey(identity.Key.ID) && c.Query("purpose") == "video-source")
 		if err != nil {
 			sendError(c, err)
 			return
@@ -804,6 +813,9 @@ func (a *API) ClientRoutes(g *gin.RouterGroup) {
 		}
 		data := make([]gin.H, 0, len(models))
 		for _, m := range models {
+			if m.Provider == MuseProvider && !a.Store.HasMuseKey(identity.Key.ID) {
+				continue
+			}
 			mediaReady := a.MediaEnabled != nil && a.MediaEnabled(m, "generate")
 			editReady := a.MediaEnabled != nil && a.MediaEnabled(m, "edit")
 			data = append(data, gin.H{"model": m.ID, "type": m.Kind,
@@ -823,6 +835,9 @@ func (a *API) ClientRoutes(g *gin.RouterGroup) {
 		keyDefaults, _ := a.Store.KeyDefaults(i.Key.ID)
 		data := make([]gin.H, 0, len(models))
 		for _, m := range models {
+			if m.Provider == MuseProvider && !a.Store.HasMuseKey(i.Key.ID) {
+				continue
+			}
 			isDefault := false
 			if i.Key.Scoped {
 				for _, d := range keyDefaults {
@@ -839,8 +854,12 @@ func (a *API) ClientRoutes(g *gin.RouterGroup) {
 			}
 			mediaReady := a.MediaEnabled != nil && a.MediaEnabled(m, "generate")
 			editReady := a.MediaEnabled != nil && a.MediaEnabled(m, "edit")
-			data = append(data, gin.H{"id": m.ID, "object": "model", "type": m.Kind, "provider": m.Provider, "price_credits": m.PriceCredits, "pricing_unit": m.PricingUnit, "default": isDefault,
-				"tenant_generation_available": m.Kind == "text" || m.Kind == "image" || mediaReady, "reference_upload_available": editReady || mediaReady && m.Kind == "video"})
+			row := gin.H{"id": m.ID, "object": "model", "type": m.Kind, "provider": m.Provider, "price_credits": m.PriceCredits, "pricing_unit": m.PricingUnit, "default": isDefault,
+				"tenant_generation_available": m.Kind == "text" || m.Kind == "image" || mediaReady, "reference_upload_available": editReady || mediaReady && m.Kind == "video"}
+			if m.Provider == MuseProvider {
+				row["muse_operation"] = m.UpstreamModel
+			}
+			data = append(data, row)
 		}
 		c.JSON(200, gin.H{"object": "list", "data": data})
 	})
@@ -867,7 +886,11 @@ func (a *API) ClientRoutes(g *gin.RouterGroup) {
 			return
 		}
 		data := publicJobs(items)
-		for _, item := range data {
+		for n, item := range data {
+			if items[n].EmployeeID != "" {
+				item["employee_id"] = items[n].EmployeeID
+				item["project"] = items[n].Project
+			}
 			delete(item, "output")
 		}
 		c.JSON(http.StatusOK, gin.H{"data": data})
@@ -944,7 +967,7 @@ func (a *API) submit(c *gin.Context, modelID, kind, action string) {
 		sendError(c, ErrInvalid)
 		return
 	}
-	job, e := a.Store.Submit(a.id(c), modelID, kind, action, c.GetHeader("Idempotency-Key"), payload)
+	job, e := a.Store.submitFor(a.id(c), modelID, kind, action, c.GetHeader("Idempotency-Key"), payload, c.Query("employee"))
 	if e != nil {
 		sendError(c, e)
 		return
@@ -1010,7 +1033,7 @@ func (a *API) Schedule() {
 		a.mu.Unlock()
 		go func(j Job) {
 			defer func() { a.mu.Lock(); delete(a.workers, j.ID); a.mu.Unlock(); a.Schedule() }()
-			ctx, cancel := context.WithTimeout(context.Background(), tenantExecutionTimeout)
+			ctx, cancel := context.WithTimeout(context.Background(), jobTimeout(j))
 			defer cancel()
 			raw, units, upstreamID, e := a.Executor(ctx, j)
 			if e != nil {
@@ -1043,12 +1066,16 @@ func (a *API) Start() {
 	go func() {
 		ticker := time.NewTicker(time.Millisecond * 300)
 		defer ticker.Stop()
+		projectTicker := time.NewTicker(2 * time.Second)
+		defer projectTicker.Stop()
 		retentionTicker := time.NewTicker(time.Minute)
 		defer retentionTicker.Stop()
 		for {
 			select {
 			case <-a.stopCh:
 				return
+			case now := <-projectTicker.C:
+				a.tickProjects(now.UTC())
 			case <-retentionTicker.C:
 				cleanup()
 			case <-ticker.C:

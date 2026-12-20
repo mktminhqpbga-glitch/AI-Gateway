@@ -80,6 +80,9 @@ type Price struct {
 	UnitPrice int64  `json:"unit_price"`
 }
 type Job struct {
+	EmployeeID     string          `json:"employee_id,omitempty"`
+	Project        string          `json:"project,omitempty"`
+	MuseNewTurn    bool            `json:"-"`
 	ArchiveExpired bool            `json:"archive_expired,omitempty"`
 	Dispatches     []Dispatch      `json:"dispatches,omitempty"`
 	ID             string          `json:"id"`
@@ -129,6 +132,7 @@ type Identity struct {
 	Key  APIKey
 }
 type Store struct {
+	MuseAccounts []MuseAccount
 	// ValidateJobInput can apply provider-specific policy before quota reservation.
 	// Set it before accepting requests.
 	ValidateJobInput func(Model, string, map[string]json.RawMessage) error
@@ -596,6 +600,17 @@ func credit(m Model, units int64) int64 {
 	return units * m.PriceCredits
 }
 func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey string, input []byte) (Job, error) {
+	return s.submitFor(identity, modelID, kind, action, requestKey, input, "")
+}
+func (s *Store) submitFor(identity *Identity, modelID, kind, action, requestKey string, input []byte, employee string) (Job, error) {
+	return s.submitBound(identity, modelID, kind, action, requestKey, input, employee, nil)
+}
+
+// bind records the workflow link atomically with the job and credit reservation.
+func (s *Store) submitBound(identity *Identity, modelID, kind, action, requestKey string, input []byte, employee string, bind func(*bolt.Tx, *Job) error) (Job, error) {
+	if employee != "" && !validSlug(employee) {
+		return Job{}, ErrInvalid
+	}
 	if len(requestKey) < 8 || len(requestKey) > 128 || len(input) == 0 || len(input) > MaxTenantVideoChatJSONBytes {
 		return Job{}, ErrInvalid
 	}
@@ -620,6 +635,9 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 		return Job{}, ErrInvalid
 	}
 	payloadHash := hashed(modelID + "|" + kind + "|" + action + "|" + string(input))
+	if employee != "" {
+		payloadHash = hashed(employee + "|" + payloadHash)
+	}
 	var job Job
 	e := s.db.Update(func(tx *bolt.Tx) error {
 		// Re-check authorization inside the same transaction as reservation.
@@ -648,6 +666,16 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 		}
 		if !keyCanUse(tx, currentKey, modelID) {
 			return ErrForbidden
+		}
+		var member Employee
+		if employee != "" {
+			member, input, e = employeePrompt(tx, currentKey.ID, employee, modelID, payload)
+			if e != nil {
+				return e
+			}
+		}
+		if err := s.validateMuse(tx, m, currentKey.ID, action, payload); err != nil {
+			return err
 		}
 		if s.ValidateJobInput != nil {
 			if err := s.ValidateJobInput(m, currentKey.ID, payload); err != nil {
@@ -698,7 +726,7 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 		if reserved > 1e12 {
 			return ErrInvalid
 		}
-		usedU, usedK := int64(0), int64(0)
+		usedU, usedK, usedMember := int64(0), int64(0), int64(0)
 		var retainedBytes int64
 		e = tx.Bucket([]byte("jobs")).ForEach(func(k, v []byte) error {
 			var j Job
@@ -721,6 +749,9 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 			usedU += amount
 			if j.KeyID == identity.Key.ID {
 				usedK += amount
+				if employee != "" && employee == j.EmployeeID {
+					usedMember += amount
+				}
 			}
 			return nil
 		})
@@ -733,7 +764,15 @@ func (s *Store) Submit(identity *Identity, modelID, kind, action, requestKey str
 		if currentKey.MonthlyLimit > 0 && usedK+reserved > currentKey.MonthlyLimit {
 			return ErrQuota
 		}
-		j := Job{ID: id(), UserID: identity.User.ID, KeyID: identity.Key.ID, ModelID: m.ID, Kind: kind, Action: action, PoolID: m.PoolID, Status: "queued", Idempotency: requestKey, PayloadHash: payloadHash, Input: input, Snapshot: m, Reserved: reserved, UnitPrice: m.PriceCredits, PriceUnit: m.PricingUnit, MaxUnits: m.MaxUnits, CreatedAt: timestamp(), UpdatedAt: timestamp()}
+		if member.Budget > 0 && usedMember+reserved > member.Budget {
+			return ErrQuota
+		}
+		j := Job{EmployeeID: employee, Project: member.Project, ID: id(), UserID: identity.User.ID, KeyID: identity.Key.ID, ModelID: m.ID, Kind: kind, Action: action, PoolID: m.PoolID, Status: "queued", Idempotency: requestKey, PayloadHash: payloadHash, Input: input, Snapshot: m, Reserved: reserved, UnitPrice: m.PriceCredits, PriceUnit: m.PricingUnit, MaxUnits: m.MaxUnits, CreatedAt: timestamp(), UpdatedAt: timestamp()}
+		if bind != nil {
+			if e = bind(tx, &j); e != nil {
+				return e
+			}
+		}
 		transition(&j, "queued")
 		raw, err := json.Marshal(j)
 		if err != nil {
@@ -767,10 +806,14 @@ func (s *Store) Claim() (*Job, error) {
 		}
 		var candidates []candidate
 		active := map[string]int{}
+		busy := map[string]bool{}
 		// Parse only scheduling fields while scanning. The values are borrowed
 		// from Bolt for this transaction and decoded in full only when considered.
 		err := tx.Bucket([]byte("jobs")).ForEach(func(_, raw []byte) error {
 			var job struct {
+				Snapshot struct {
+					Provider string `json:"provider"`
+				} `json:"snapshot"`
 				PoolID         string `json:"pool_id"`
 				Status         string `json:"status"`
 				Kind           string `json:"type"`
@@ -783,9 +826,12 @@ func (s *Store) Claim() (*Job, error) {
 			}
 			if job.Status == "running" {
 				active[job.PoolID]++
+				if job.Snapshot.Provider == MuseProvider {
+					busy[job.UpstreamAuthID] = true
+				}
 			}
-			// Only video receipts with a saved credential can be resumed by GET.
-			if job.Status == "queued" || (job.Status == "resuming" && job.Kind == "video" && job.UpstreamJobID != "" && job.UpstreamAuthID != "") {
+			// Resume known video receipts and direct Muse sessions by reading only.
+			if job.Status == "queued" || (job.Status == "resuming" && (job.Kind == "video" || job.Snapshot.Provider == MuseProvider) && job.UpstreamJobID != "" && job.UpstreamAuthID != "") {
 				candidates = append(candidates, candidate{raw: raw, createdAt: job.CreatedAt})
 			}
 			return nil
@@ -815,6 +861,13 @@ func (s *Store) Claim() (*Job, error) {
 				continue
 			}
 			if active[j.PoolID] >= int(m.MaxConcurrent) {
+				continue
+			}
+			ok, err := s.claimMuse(tx, &j, busy)
+			if err != nil {
+				return err
+			}
+			if !ok {
 				continue
 			}
 			j.Status = "running"
@@ -859,7 +912,7 @@ func (s *Store) RequeueVideoReconcile(jobID string) error {
 		if err != nil {
 			return err
 		}
-		if j.Kind != "video" || j.Status != "unknown" || j.UpstreamJobID == "" || j.UpstreamAuthID == "" {
+		if (j.Kind != "video" && j.Snapshot.Provider != MuseProvider) || j.Status != "unknown" || j.UpstreamJobID == "" || j.UpstreamAuthID == "" {
 			return ErrConflict
 		}
 		j.Status = "resuming"
@@ -885,7 +938,9 @@ func (s *Store) Finish(jobID, status string, output json.RawMessage, units int64
 		j.Status = status
 		j.Output = redactStoredJSON(output)
 		j.Error = errorMsg
-		j.UpstreamJobID = upstreamID
+		if j.Snapshot.Provider != MuseProvider {
+			j.UpstreamJobID = upstreamID
+		}
 		j.UpdatedAt = timestamp()
 		if status == "completed" {
 			if units <= 0 || units > j.MaxUnits {

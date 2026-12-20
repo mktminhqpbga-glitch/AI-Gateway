@@ -7,12 +7,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/musedirect"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/tenantcli"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai"
 	log "github.com/sirupsen/logrus"
@@ -30,6 +32,10 @@ func (s *Server) setupTenantClientRoutes() {
 		log.WithError(err).Error("tenant platform unavailable; keeping legacy routes unchanged")
 		return
 	}
+	direct, loadErr := musedirect.Load(os.Getenv("MUSE_HTTP_ACCOUNTS_FILE"), store)
+	if loadErr != nil {
+		log.WithError(loadErr).Warn("Muse HTTP tắt, giữ các provider đang có")
+	}
 	store.ValidateJobInput = func(model tenantcli.Model, keyID string, payload map[string]json.RawMessage) error {
 		if err := validateMuseConversation(model, keyID, payload); err != nil {
 			return err
@@ -42,6 +48,9 @@ func (s *Server) setupTenantClientRoutes() {
 	}
 	handler := openai.NewOpenAIAPIHandler(s.handlers)
 	executor := func(ctx context.Context, job tenantcli.Job) (json.RawMessage, int64, string, error) {
+		if job.Snapshot.Provider == tenantcli.MuseProvider {
+			return direct.Execute(ctx, store, job)
+		}
 		if isTenantVeoModel(job.Snapshot) {
 			return s.executeTenantVeo(ctx, store, job)
 		}
@@ -148,6 +157,9 @@ func (s *Server) setupTenantClientRoutes() {
 	}
 	a := tenantcli.NewAPI(store, executor)
 	a.MediaEnabled = func(m tenantcli.Model, action string) bool {
+		if m.Provider == tenantcli.MuseProvider {
+			return len(store.MuseAccounts) > 0 && tenantcli.MuseKind(m.UpstreamModel) == m.Kind && (action == "generate" || m.Kind == "image" && action == "edit")
+		}
 		if m.Kind == "video" {
 			return action == "generate" && s.tenantVideoAvailable(m)
 		}
@@ -213,6 +225,15 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 	}
 	group := mgmt.Group("/tenants")
 	s.tenantAPI.AdminRoutes(group)
+	group.GET("/muse-http/accounts", func(c *gin.Context) {
+		rows, err := s.tenantAPI.Store.MuseReport()
+		if err != nil {
+			c.AbortWithStatus(500)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(200, gin.H{"data": rows})
+	})
 	group.GET("/jobs/:job/media/:media", func(c *gin.Context) {
 		job, err := s.tenantAPI.Store.GetJob("", c.Param("job"))
 		if err != nil {
@@ -255,6 +276,14 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			}
 		}
 		for i := range request.Models {
+			if kind := tenantcli.MuseKind(request.Models[i].UpstreamModel); kind != "" {
+				if request.Models[i].Kind != kind || len(s.tenantAPI.Store.MuseAccounts) == 0 {
+					c.JSON(400, gin.H{"error": "Kiểm tra loại model và cấu hình Muse HTTP"})
+					return
+				}
+				request.Models[i].Provider = tenantcli.MuseProvider
+				continue
+			}
 			if request.Models[i].UpstreamModel == museVideoModel {
 				if request.Models[i].Kind != "video" || configuredMuseVideoPlugin() == nil {
 					c.JSON(http.StatusBadRequest, gin.H{"error": "Model Muse Web cần plugin Muse Video đã cấu hình."})
@@ -374,7 +403,7 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 		seen := map[string]bool{}
 		for _, item := range all {
 			id, _ := item["id"].(string)
-			if id == "" || id == museVideoModel || seen[id] {
+			if id == "" || id == museVideoModel || tenantcli.MuseKind(id) != "" || seen[id] {
 				continue
 			}
 			seen[id] = true
@@ -382,6 +411,12 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			model := tenantcli.Model{Kind: "video", Provider: provider, UpstreamModel: id, PricingUnit: "request"}
 			items = append(items, gin.H{"id": id, "provider": provider, "image_generation": tenantImageEndpointSupportsModel(id),
 				"video_generation": s.tenantVideoAvailable(model)})
+		}
+		if len(s.tenantAPI.Store.MuseAccounts) > 0 {
+			for _, id := range []string{"muse-http-chat", "muse-http-image", "muse-http-video", "muse-http-video-edit", "muse-http-video-extend"} {
+				kind := tenantcli.MuseKind(id)
+				items = append(items, gin.H{"id": id, "provider": tenantcli.MuseProvider, "image_generation": kind == "image", "video_generation": kind == "video"})
+			}
 		}
 		if configuredMuseVideoPlugin() != nil {
 			items = append(items, gin.H{"id": museVideoModel, "provider": museVideoProvider, "video_generation": true})

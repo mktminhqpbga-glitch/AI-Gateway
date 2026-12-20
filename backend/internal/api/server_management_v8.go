@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/tenantcli"
 )
 
 // registerManagementV8Routes defines the v8 contract independently of v0.
@@ -18,6 +19,33 @@ func (s *Server) registerManagementV8Routes() {
 	v8.Use(s.managementAvailabilityMiddleware(), s.mgmt.Middleware(), func(c *gin.Context) {
 		c.Set(management.ConfigV8ContextKey, true)
 	})
+	if s.tenantAPI != nil {
+		v8.GET("/tenants/muse-http/accounts", func(c *gin.Context) {
+			rows, err := s.tenantAPI.Store.MuseReport()
+			if err != nil {
+				c.AbortWithStatus(500)
+				return
+			}
+			c.Header("Cache-Control", "no-store")
+			c.JSON(200, gin.H{"data": rows})
+		})
+		v8.PUT("/tenants/muse-http/accounts/:id", func(c *gin.Context) {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+			var req struct {
+				Paused *bool `json:"paused"`
+				Limit  *int  `json:"limit"`
+			}
+			if c.ShouldBindJSON(&req) != nil || req.Paused == nil || req.Limit == nil {
+				c.AbortWithStatus(400)
+				return
+			}
+			if e := s.tenantAPI.Store.SetMusePolicy(c.Param("id"), tenantcli.MusePolicy{Paused: *req.Paused, Limit: *req.Limit}); e != nil {
+				c.AbortWithStatus(400)
+				return
+			}
+			c.JSON(200, gin.H{"ok": true})
+		})
+	}
 	v8.GET("/config", s.mgmt.ConfigV8)
 	v8.PUT("/config", s.mgmt.ConfigV8)
 	v8.PATCH("/config", s.mgmt.ConfigV8)

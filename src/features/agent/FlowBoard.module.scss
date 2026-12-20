@@ -1,0 +1,120 @@
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-block: 10px;
+  font-size: 0.85rem;
+}
+.row span {
+  color: var(--text-secondary);
+}
+.window {
+  position: relative;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  overflow: auto;
+  height: clamp(340px, 52vh, 640px);
+  background: var(--agent-side);
+  overscroll-behavior: contain;
+}
+.plane {
+  position: relative;
+  transform-origin: left top;
+  background-image: radial-gradient(var(--border-color) 1px, transparent 1px);
+  background-size: 18px 18px;
+  > svg {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    color: var(--agent-accent);
+  }
+}
+.node {
+  position: absolute;
+  width: 268px;
+  border-radius: 13px;
+  border: 1px solid var(--border-color);
+  background: var(--agent-surface);
+  box-shadow: 0 5px 16px color-mix(in srgb, var(--text-primary) 6%, transparent);
+  &[data-current='true'] {
+    outline: 2px solid var(--agent-accent);
+    z-index: 1;
+  }
+}
+.grip {
+  width: 100%;
+  padding: 12px;
+  cursor: move;
+  touch-action: none;
+  background: var(--agent-tint);
+  color: var(--agent-accent-ink);
+  font: inherit;
+  font-weight: 650;
+  border: 0;
+  border-radius: 12px 12px 0 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.cardBody {
+  padding: 10px 14px;
+  max-height: 228px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 0.86rem;
+  > p {
+    white-space: pre-wrap;
+    margin: 4px 0 10px;
+  }
+  small {
+    display: block;
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+  }
+  img,
+  video {
+    width: 100%;
+    max-height: 160px;
+    object-fit: contain;
+  }
+}
+.panel {
+  padding-block: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  img,
+  video {
+    max-width: 100%;
+    max-height: 340px;
+  }
+}
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 30%);
+  gap: 16px;
+  align-items: start;
+  > section {
+    min-width: 0;
+  }
+  @media (max-width: 830px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.controls {
+  border: 1px solid var(--border-color);
+  background: var(--agent-side);
+  padding: 14px;
+  border-radius: 14px;
+}
+.controls label {
+  overflow-wrap: anywhere;
+}
+.panel details {
+  padding: 10px 0;
+}
+.panel fieldset {
+  border: none;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+}

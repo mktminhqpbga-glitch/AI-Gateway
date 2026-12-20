@@ -1,3 +1,4 @@
+import { MuseAccounts } from './MuseAccounts';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Modal } from '@/components/ui/Modal';
@@ -225,6 +226,7 @@ export function TenantAccountsPanel({
 
   return (
     <div className={styles.root}>
+      <MuseAccounts />
       {error && !creating && (
         <p role="alert" className={styles.error}>
           {error}
@@ -518,7 +520,7 @@ export function TenantAccountsPanel({
                       .filter((model) => {
                         if (kind === 'image') return model.image_generation;
                         if (kind === 'video') return model.video_generation;
-                        return !model.video_generation;
+                        return !model.video_generation && !(model.provider === 'muse-http' && model.image_generation);
                       })
                       .map((model) => (
                         <option key={model.id} value={model.id}>
