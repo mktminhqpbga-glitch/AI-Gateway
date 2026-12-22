@@ -1,4 +1,29 @@
 {
+  "threads": {
+    "disconnect": "切換金鑰",
+    "new": "新對話",
+    "search": "依標題或專案搜尋",
+    "trash": "垃圾桶",
+    "account": "Muse 帳戶 · 今日剩餘 (UTC)",
+    "auto": "傳送時自動選取",
+    "limits": "最多 7 個檔案，每個 2 MiB，合計 2.8 MB。支援圖片及 PDF、TXT、MD、JSON、CSV。編輯或延長需一個最多 20 MB 的 MP4。",
+    "invalid": "檢查 @員工和計畫。",
+    "edit": "編輯影片",
+    "extend": "延長影片",
+    "use": "用作參考圖",
+    "copy": "複製",
+    "fork": "將回覆帶入新草稿",
+    "pin": "切換釘選",
+    "restore": "復原",
+    "hint": "向 Muse 提問，拖入檔案或 @員工。對話綁定 Muse 帳戶，任務內容最多保留 72 小時。",
+    "attach": "附件",
+    "mode": "模式",
+    "text": "聊天",
+    "image": "產生圖片",
+    "video": "產生影片",
+    "approve": "核准並分配",
+    "expired": "內容已過期"
+  },
   "agent": {
     "desk": {
       "studio": "檔案與工作室",
@@ -369,6 +394,7 @@
     "status": "連線狀態:"
   },
   "nav": {
+    "conversations": "對話",
     "ai_agent": "AI Agent",
     "dashboard": "儀表板",
     "quick_start": "快速開始",

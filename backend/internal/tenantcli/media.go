@@ -1,6 +1,8 @@
 package tenantcli
 
 import (
+	"bytes"
+	stdjson "encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -8,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MoeForge/moego/json"
 	bolt "go.etcd.io/bbolt"
@@ -58,6 +61,9 @@ func (s *Store) PutMedia(userID, keyID, jobID string, body io.Reader, maxSize in
 	return s.putMedia(userID, keyID, jobID, body, maxSize, false)
 }
 func (s *Store) putMedia(userID, keyID, jobID string, body io.Reader, maxSize int64, videoSource bool) (Media, error) {
+	return s.storeMedia(userID, keyID, jobID, body, maxSize, videoSource, "")
+}
+func (s *Store) storeMedia(userID, keyID, jobID string, body io.Reader, maxSize int64, videoSource bool, document string) (Media, error) {
 	s.mediaMu.Lock()
 	defer s.mediaMu.Unlock()
 	if userID == "" || keyID == "" || body == nil || maxSize <= 0 || maxSize > MaxMediaFileSize {
@@ -88,7 +94,9 @@ func (s *Store) putMedia(userID, keyID, jobID string, body io.Reader, maxSize in
 		return Media{}, err
 	}
 	mime := mediaMIME(sniff[:count])
-	if mime == "" || jobID == "" && !strings.HasPrefix(mime, "image/") && !(videoSource && mime == "video/mp4") {
+	if document != "" {
+		mime = document
+	} else if mime == "" || jobID == "" && !strings.HasPrefix(mime, "image/") && !(videoSource && mime == "video/mp4") {
 		return Media{}, ErrInvalid
 	}
 	if err := tmp.Sync(); err != nil {
@@ -259,4 +267,39 @@ func (s *Store) pruneMedia(now time.Time, limit int64) error {
 		}
 	}
 	return nil
+}
+
+var documentTypes = map[string]string{
+	".pdf": "application/pdf", ".csv": "text/csv", ".json": "application/json", ".md": "text/markdown", ".txt": "text/plain",
+}
+
+func chatDocument(mime string) bool {
+	for _, v := range documentTypes {
+		if v == mime {
+			return true
+		}
+	}
+	return false
+}
+
+// Only explicitly requested document uploads enter this path. Store opaque
+// media IDs, never use the supplied file name as a local path.
+func (s *Store) PutDocument(user, key, job, name string, body io.Reader) (Media, error) {
+	ext := strings.ToLower(filepath.Ext(name))
+	mime := documentTypes[ext]
+	if mime == "" {
+		return Media{}, ErrInvalid
+	}
+	b, err := io.ReadAll(io.LimitReader(body, (2<<20)+1))
+	if err != nil || len(b) == 0 || len(b) > 2<<20 {
+		return Media{}, ErrInvalid
+	}
+	if ext == ".pdf" {
+		if !bytes.HasPrefix(b, []byte("%PDF-")) || !bytes.Contains(b, []byte("%%EOF")) {
+			return Media{}, ErrInvalid
+		}
+	} else if !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 || ext == ".json" && !stdjson.Valid(b) {
+		return Media{}, ErrInvalid
+	}
+	return s.storeMedia(user, key, job, bytes.NewReader(b), 2<<20, false, mime)
 }

@@ -1,3 +1,4 @@
+import type { Directory, Room, Transcript } from '../conversations/threads';
 import { readFrames, type Frame, type Project, type Tool, type ToolResult } from './projects';
 import type { Team } from './team';
 export type AgentModel = {
@@ -20,6 +21,7 @@ export type Job = {
   status: string;
   error?: string;
   output?: {
+    files?: { media_id: string; mime: string }[];
     data?: { media_id?: string }[];
     choices?: { message?: { content?: string } }[];
     media_id?: string;
@@ -54,6 +56,22 @@ export function createAgentClient(origin: string, key: string) {
     });
   const projectPath = (id: string) => '/projects/' + encodeURIComponent(id);
   return {
+    async conversations(signal: AbortSignal): Promise<Directory> {
+      return (await request('/conversations', signal)).json();
+    },
+    async transcript(id: string, signal: AbortSignal): Promise<Transcript> {
+      return (await request('/conversations/' + encodeURIComponent(id), signal)).json();
+    },
+    async saveConversation(room: Partial<Room>, signal: AbortSignal): Promise<Room> {
+      return (
+        await send(
+          '/conversations' + (room.id ? '/' + encodeURIComponent(room.id) : ''),
+          signal,
+          room,
+          room.id ? 'PUT' : 'POST'
+        )
+      ).json();
+    },
     async projects(
       signal: AbortSignal
     ): Promise<Pick<Project, 'id' | 'name' | 'version' | 'next'>[]> {
@@ -147,14 +165,26 @@ export function createAgentClient(origin: string, key: string) {
       const result = await (await request('/models?available=true', signal)).json();
       return result.data.filter((model: AgentModel) => model.tenant_generation_available);
     },
-    async upload(file: File, signal: AbortSignal, source = false): Promise<string> {
+    async upload(
+      file: File,
+      signal: AbortSignal,
+      source: boolean | 'document' = false
+    ): Promise<string> {
       const body = new FormData();
       body.set('file', file);
       const result = await (
-        await request(source ? '/media?purpose=video-source' : '/media', signal, {
-          method: 'POST',
-          body,
-        })
+        await request(
+          source === 'document'
+            ? '/media?purpose=document'
+            : source
+              ? '/media?purpose=video-source'
+              : '/media',
+          signal,
+          {
+            method: 'POST',
+            body,
+          }
+        )
       ).json();
       return result.id;
     },
@@ -163,11 +193,15 @@ export function createAgentClient(origin: string, key: string) {
       kind: 'text' | 'image' | 'video',
       body: unknown,
       employee = '',
-      edit = false
+      edit = false,
+      conversation = ''
     ): Promise<string> {
+      const query = new URLSearchParams();
+      if (employee) query.set('employee', employee);
+      if (conversation) query.set('conversation', conversation);
       // Keep the submission response available after Stop so a queued job can be cancelled.
       const response = await request(
-        `/models/${encodeURIComponent(model)}/${kind}/${edit ? 'edit' : 'generate'}${employee ? '?employee=' + encodeURIComponent(employee) : ''}`,
+        `/models/${encodeURIComponent(model)}/${kind}/${edit ? 'edit' : 'generate'}${query.size ? '?' + query.toString() : ''}`,
         AbortSignal.timeout(30_000),
         {
           method: 'POST',
@@ -191,14 +225,15 @@ export function createAgentClient(origin: string, key: string) {
     async cancel(id: string) {
       await request(`${jobPath(id)}/cancel`, AbortSignal.timeout(10_000), { method: 'POST' });
     },
-    async download(id: string) {
+    async download(id: string, mime = 'video/mp4') {
       const body = await (
         await request(`/media/${encodeURIComponent(id)}`, AbortSignal.timeout(120_000))
       ).blob();
       const url = URL.createObjectURL(body);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${id}.mp4`;
+      link.download =
+        id + '.' + ({ 'text/plain': 'txt', 'text/markdown': 'md' }[mime] || mime.split('/')[1]);
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
     },

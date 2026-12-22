@@ -280,3 +280,36 @@ describe("AI Gateway direct jobs", () => {
   });
  }
 });
+
+describe("Muse conversation turns",()=>{
+ for(const fresh of [true,false]){
+  it(fresh?"preflights and sends once":"recovers the second identical prompt read-only",async()=>{
+    const input:Input={session:randomUUID(),turn:2,prompt:"same",kind:"text",fresh,cookie:"fixture",files:[]};
+    let reads=0,sends=0;
+    const env=fakeGateway({handler(req,reply){
+      if(req.path==="/chat/stream"){
+        sends++;
+        reply([{status:200,data:new TextEncoder().encode(JSON.stringify({session_id:input.session,ok:true})),end:true}]);
+        return;
+      }
+      reads++;
+      const pair=(answer:string)=>[{event:"message.user",display_text:"same"},{event:"message.assistant",display_text_ready:true,status:"completed",display_text:answer}];
+      const chat_events=[...pair("old"),...(reads>2?pair("current"):[])];
+      reply([{status:200,data:new TextEncoder().encode(JSON.stringify({result:{chat_events}})),end:true}])
+    }});
+    expect(await run(input,new GatewayClient(env),async()=>{if(reads>3)throw Error()})).toEqual({state:"completed",text:"current"});
+    expect(sends).toBe(fresh?1:0);
+  })
+ }
+});
+
+it("does not dispatch into a conversation whose remote history diverged",async()=>{
+  let sent = 0;
+  const env=fakeGateway({handler(req,reply){
+    if(req.path==="/chat/stream")sent++;
+    reply([{status:200,data:new TextEncoder().encode(JSON.stringify({result:{chat_events:[]}})),end:true}]);
+  }});
+  const result = await run({session:randomUUID(),turn:2,prompt:"follow-up",kind:"text",fresh:true,cookie:"fixture",files:[]},new GatewayClient(env));
+  expect(result.state).toBe("not_sent");
+  expect(sent).toBe(0);
+});

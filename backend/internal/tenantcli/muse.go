@@ -146,7 +146,7 @@ func (s *Store) validateMuse(tx *bolt.Tx, m Model, keyID, action string, p map[s
 		var total int64
 		for _, id := range refs {
 			item, err := load[Media](tx, "files", []byte(id))
-			if err != nil || item.KeyID != keyID || !strings.HasPrefix(item.MIME, "image/") || item.Size > 2<<20 {
+			if err != nil || item.KeyID != keyID || !strings.HasPrefix(item.MIME, "image/") && !(m.Kind == "text" && chatDocument(item.MIME)) || item.Size > 2<<20 {
 				return ErrInvalid
 			}
 			total += item.Size
@@ -246,7 +246,7 @@ func (s *Store) claimMuse(tx *bolt.Tx, j *Job, busy map[string]bool) (bool, erro
 	var best *MuseUsage
 	day := time.Now().UTC().Format(time.DateOnly)
 	for _, a := range s.MuseSnapshot() {
-		if a.KeyID != j.KeyID || busy[a.ID] {
+		if a.KeyID != j.KeyID || busy[a.ID] || (j.UpstreamAuthID != "" && j.UpstreamAuthID != a.ID) {
 			continue
 		}
 		if j.Status == "resuming" {
@@ -274,7 +274,25 @@ func (s *Store) claimMuse(tx *bolt.Tx, j *Job, busy map[string]bool) (bool, erro
 	}
 	best.Used++
 	j.UpstreamAuthID = best.ID
-	j.UpstreamJobID = uuid.NewString()
+	if j.UpstreamJobID == "" {
+		j.UpstreamJobID = uuid.NewString()
+	}
+	if j.Thread != "" {
+		r, err := threadFor(tx, j.KeyID, j.Thread)
+		if err != nil {
+			return false, err
+		}
+		if r.Account != "" && r.Account != best.ID {
+			return false, ErrConflict
+		}
+		if r.Account == "" {
+			r.Account = best.ID
+			r.Version++
+			if err := save(tx, conversations, key(j.KeyID, r.ID), r); err != nil {
+				return false, err
+			}
+		}
+	}
 	j.MuseNewTurn = true
 	return true, save(tx, "muse_usage", []byte(best.ID), best)
 }

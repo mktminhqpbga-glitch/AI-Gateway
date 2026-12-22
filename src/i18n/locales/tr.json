@@ -1,4 +1,29 @@
 {
+  "threads": {
+    "disconnect": "Anahtarı değiştir",
+    "new": "Yeni sohbet",
+    "search": "Başlık veya proje ara",
+    "trash": "Çöp kutusu",
+    "account": "Muse hesabı · Bugün kalan (UTC)",
+    "auto": "Gönderirken otomatik seç",
+    "limits": "En fazla 7 dosya, her biri 2 MiB, toplam 2,8 MB. Görseller, PDF, TXT, MD, JSON ve CSV. Düzenleme ve uzatma için en çok 20 MB tek MP4 gerekir.",
+    "invalid": "@adları ve planı kontrol edin.",
+    "edit": "Videoyu düzenle",
+    "extend": "Videoyu uzat",
+    "use": "Referans olarak kullan",
+    "copy": "Kopyala",
+    "fork": "Yanıtı yeni taslağa al",
+    "pin": "Sabitle veya ayır",
+    "restore": "Geri yükle",
+    "hint": "Muse’a sorun, dosya bırakın veya @çalışan çağırın. Hesap sabittir. Görev içeriği en çok 72 saat saklanır.",
+    "attach": "Ekle",
+    "mode": "Mod",
+    "text": "Sohbet",
+    "image": "Görsel oluştur",
+    "video": "Video oluştur",
+    "approve": "Onayla ve ata",
+    "expired": "İçerik süresi doldu"
+  },
   "agent": {
     "desk": {
       "studio": "Profiller ve stüdyo",
@@ -369,6 +394,7 @@
     "status": "Bağlantı Durumu:"
   },
   "nav": {
+    "conversations": "Sohbetler",
     "ai_agent": "AI Agent",
     "dashboard": "Pano",
     "quick_start": "Hızlı Başlangıç",

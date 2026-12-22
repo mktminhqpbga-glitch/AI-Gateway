@@ -87,6 +87,7 @@ func (s *Store) PruneTasks(now time.Time, limit int64) error {
 				j.InputBlobBytes = 0
 			}
 			j.Error = ""
+			j.Brief = ""
 			j.UpstreamAuthID = ""
 			if err := save(tx, "jobs", []byte(j.ID), j); err != nil {
 				return err

@@ -1,4 +1,29 @@
 {
+  "threads": {
+    "disconnect": "Đổi khóa",
+    "new": "Hội thoại mới",
+    "search": "Tìm tên hoặc dự án",
+    "trash": "Thùng rác",
+    "account": "Tài khoản Muse · Lượt còn lại hôm nay (UTC)",
+    "auto": "Tự động chọn khi gửi",
+    "limits": "Tối đa 7 ảnh hoặc tài liệu, mỗi tệp 2 MiB, tổng 2,8 MB. Hỏi Muse hỗ trợ PDF, TXT, MD, JSON, CSV. Sửa và kéo dài cần một MP4 tối đa 20 MB.",
+    "invalid": "Kiểm tra tên @nhân viên và kế hoạch.",
+    "edit": "Sửa video",
+    "extend": "Kéo dài video",
+    "use": "Dùng làm ảnh tham chiếu",
+    "copy": "Sao chép",
+    "fork": "Chuyển câu trả lời sang phòng mới",
+    "pin": "Ghim hoặc bỏ ghim",
+    "restore": "Khôi phục",
+    "hint": "Hỏi Muse, kéo thả tệp hoặc gọi @nhân_viên. Hội thoại giữ tài khoản Muse đã chọn. Nội dung lưu tối đa 72 giờ theo chính sách tác vụ.",
+    "attach": "Đính kèm",
+    "mode": "Chế độ",
+    "text": "Trò chuyện",
+    "image": "Tạo ảnh",
+    "video": "Tạo video",
+    "approve": "Duyệt và giao việc",
+    "expired": "Nội dung đã hết hạn"
+  },
   "agent": {
     "desk": {
       "studio": "Hồ sơ & Studio",
@@ -369,6 +394,7 @@
     "status": "Trạng thái kết nối:"
   },
   "nav": {
+    "conversations": "Cuộc trò chuyện",
     "ai_agent": "AI Agent",
     "dashboard": "Bảng điều khiển",
     "quick_start": "Bắt đầu nhanh",

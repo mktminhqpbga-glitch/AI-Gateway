@@ -82,6 +82,9 @@ type Price struct {
 	UnitPrice int64  `json:"unit_price"`
 }
 type Job struct {
+	Thread         string          `json:"thread,omitempty"`
+	Brief          string          `json:"brief,omitempty"`
+	MuseTurn       int             `json:"muse_turn,omitempty"`
 	EmployeeID     string          `json:"employee_id,omitempty"`
 	Project        string          `json:"project,omitempty"`
 	MuseNewTurn    bool            `json:"-"`
@@ -791,7 +794,7 @@ func (s *Store) submitBound(identity *Identity, modelID, kind, action, requestKe
 			}
 		}
 		if raw := payload["references"]; len(raw) > 0 && string(raw) != "[]" && string(raw) != "null" {
-			if kind == "text" || kind == "voice" || kind == "image" && action != "edit" {
+			if kind == "text" && m.Provider != MuseProvider || kind == "voice" || kind == "image" && action != "edit" {
 				return ErrInvalid
 			}
 			var refs []string
@@ -808,7 +811,7 @@ func (s *Store) submitBound(identity *Identity, modelID, kind, action, requestKe
 			for _, mediaID := range refs {
 				item, err := load[Media](tx, "files", []byte(mediaID))
 				if err != nil || item.UserID != currentUser.ID || item.KeyID != currentKey.ID ||
-					!strings.HasPrefix(item.MIME, "image/") {
+					!(kind == "text" && m.Provider == MuseProvider) && !strings.HasPrefix(item.MIME, "image/") {
 					return ErrInvalid
 				}
 				if mediaSettings == veoVideoSettings && item.MIME != "image/png" && item.MIME != "image/jpeg" {
@@ -958,7 +961,7 @@ func (s *Store) Claim() (*Job, error) {
 			if err := json.Unmarshal(candidate.raw, &j); err != nil {
 				return err
 			}
-			freshMuse := j.Snapshot.Provider == MuseProvider && j.Status == "queued"
+			freshMuse := j.Snapshot.Provider == MuseProvider && j.Status == "queued" && j.UpstreamAuthID == ""
 			if freshMuse && stalled[j.KeyID] {
 				continue
 			}

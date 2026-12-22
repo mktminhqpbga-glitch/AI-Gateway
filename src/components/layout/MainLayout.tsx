@@ -639,6 +639,11 @@ export function MainLayout() {
       labelKey: 'nav_groups.gateway',
       items: [
         {
+          path: '/conversations',
+          labelKey: 'nav.conversations',
+          icon: <IconInbox size={18}/>,
+        },
+        {
           path: '/ai-agent',
           labelKey: 'nav.ai_agent',
           icon: sidebarIcons.quickStart,

@@ -46,6 +46,7 @@ type attachment struct {
 	MIME string `json:"mime"`
 }
 type request struct {
+	Turn    int          `json:"turn,omitempty"`
 	Cookie  string       `json:"cookie"`
 	Proxy   string       `json:"proxy"`
 	Session string       `json:"session"`
@@ -55,8 +56,9 @@ type request struct {
 	Files   []attachment `json:"files"`
 }
 type result struct {
-	State string `json:"state"`
-	Text  string `json:"text"`
+	Files []string `json:"files,omitempty"`
+	State string   `json:"state"`
+	Text  string   `json:"text"`
 }
 
 var invalidConfig = errors.New("cấu hình Muse HTTP không hợp lệ")
@@ -188,7 +190,7 @@ func promptFor(j tenantcli.Job) (string, []string, error) {
 		for _, m := range p.Messages {
 			prompt += m.Role + ": " + m.Content + "\n"
 		}
-		return strings.TrimSpace(prompt), nil, nil
+		return strings.TrimSpace(prompt), p.References, nil
 	}
 	instruction := "Tạo một ảnh mới"
 	if j.Action == "edit" {
@@ -237,7 +239,7 @@ func (c *Client) Execute(ctx context.Context, s *tenantcli.Store, j tenantcli.Jo
 	if err != nil {
 		return nil, 0, id, err
 	}
-	req := request{a.Cookie, a.Proxy, id, j.MuseNewTurn, j.Kind, prompt, []attachment{}}
+	req := request{j.MuseTurn, a.Cookie, a.Proxy, id, j.MuseNewTurn, j.Kind, prompt, []attachment{}}
 	if j.MuseNewTurn {
 		for _, ref := range refs {
 			m, f, err := s.GetMedia(j.UserID, j.KeyID, ref)
@@ -270,10 +272,32 @@ func (c *Client) Execute(ctx context.Context, s *tenantcli.Store, j tenantcli.Jo
 	}
 	var data any
 	if j.Kind == "text" {
-		if r.Text == "" {
+		if r.Text == "" && len(r.Files) == 0 || len(r.Files) > 7 {
 			return nil, 0, id, unknown
 		}
-		data = map[string]any{"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": r.Text}}}}
+		var files []map[string]string
+		for index, ext := range r.Files {
+			f, err := os.Open(filepath.Join(dir, fmt.Sprintf("output-%d", index)))
+			if err != nil {
+				return nil, 0, id, unknown
+			}
+			var item tenantcli.Media
+			if ext == ".png" || ext == ".jpeg" || ext == ".jpg" || ext == ".webp" || ext == ".mp4" {
+				item, err = s.PutMedia(j.UserID, j.KeyID, j.ID, f, tenantcli.MaxMediaFileSize)
+			} else {
+				item, err = s.PutDocument(j.UserID, j.KeyID, j.ID, "result"+ext, f)
+			}
+			f.Close()
+			if err != nil {
+				return nil, 0, id, unknown
+			}
+			files = append(files, map[string]string{"media_id": item.ID, "mime": item.MIME})
+		}
+		reply := map[string]any{"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": r.Text}}}}
+		if len(files) > 0 {
+			reply["files"] = files
+		}
+		data = reply
 	} else {
 		f, err := os.Open(filepath.Join(dir, "output"))
 		if err != nil {

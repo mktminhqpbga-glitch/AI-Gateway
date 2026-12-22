@@ -12,6 +12,7 @@ export type Input = {
   cookie: string;
   proxy?: string;
   session: string;
+  turn?: number;
   prompt: string;
   fresh: boolean;
   kind: 'image' | 'text' | 'video';
@@ -49,7 +50,10 @@ async function attachments(c: GatewayClient, input: Input) {
   for (const [index, ref] of input.files.entries()) {
     const file = Bun.file(ref.path);
     const image = ref.mime.startsWith('image/');
-    const filename = 'ref-' + (index + 1) + '.' + ref.mime.split('/')[1];
+    const extension =
+      ({ 'text/plain': 'txt', 'text/markdown': 'md' } as Record<string, string>)[ref.mime] ||
+      ref.mime.split('/')[1];
+    const filename = 'ref-' + (index + 1) + '.' + extension;
     const data = new Uint8Array(await file.arrayBuffer());
     if (data.length <= 2097152) {
       items.push({
@@ -81,7 +85,13 @@ async function attachments(c: GatewayClient, input: Input) {
   return items;
 }
 
-async function download(c: GatewayClient, path: string, expected: number | null) {
+async function download(
+  c: GatewayClient,
+  path: string,
+  expected: number | null,
+  target = 'output',
+  limit = 100000000
+) {
   if (
     !path.startsWith('/workspace/') ||
     path.startsWith('/workspace/user/files/') ||
@@ -90,16 +100,16 @@ async function download(c: GatewayClient, path: string, expected: number | null)
     path.split('/').some((p) => p === '..' || p === '.')
   )
     throw Error();
-  const id = await c.startFile(path.split('/').map(encodeURIComponent).join('/'), 100000000);
+  const id = await c.startFile(path.split('/').map(encodeURIComponent).join('/'), limit);
   const h = await c.fileHead(id, 60000);
   if (h.status !== 200 || h.reset) throw Error();
-  const writer = Bun.file('output').writer();
+  const writer = Bun.file(target).writer();
   let size = 0;
   try {
     for (;;) {
       const part = await c.takeFile(id, 1048576, 20000);
       size += part.data.length;
-      if (part.reset || part.timedOut || size > 100000000) throw Error();
+      if (part.reset || part.timedOut || size > limit) throw Error();
       writer.write(part.data);
       await writer.flush();
       if (part.done) break;
@@ -119,7 +129,21 @@ export async function run(
   let attempted = !input.fresh;
   try {
     await c.connect();
+    const turn = input.turn || 1;
+    const historyPath =
+      '/chat/history?session_id=' + encodeURIComponent(input.session) + '&limit=200';
     if (input.fresh) {
+      if (turn > 1) {
+        const before = await c.json('GET', historyPath, null);
+        const previous = normaliseHistory(before.data);
+        if (
+          before.status !== 200 ||
+          before.reset ||
+          !previous ||
+          previous.turns.length !== turn - 1
+        )
+          throw Error();
+      }
       const items = await attachments(c, input);
       attempted = true;
       const id = await c.sendChat(input.session, items, 'ai-gateway');
@@ -131,14 +155,10 @@ export async function run(
     let previous = '';
     for (;;) {
       if (!c.isOpen()) await c.connect();
-      const r = await c.json(
-        'GET',
-        '/chat/history?session_id=' + encodeURIComponent(input.session) + '&limit=200',
-        null
-      );
+      const r = await c.json('GET', historyPath, null);
       const history = r.status === 200 && !r.reset ? normaliseHistory(r.data) : null;
-      if (history && history.turns.length > 1) throw Error();
-      const t = history?.turns[0];
+      if (history && history.turns.length > turn) throw Error();
+      const t = history?.turns[turn - 1];
       if (t && t.user.prompt !== input.prompt && t.user.text !== input.prompt) throw Error();
       let done = t && turnLooksDone(t);
       let marker = '';
@@ -159,8 +179,21 @@ export async function run(
         if (t.status && t.status !== 'completed') return { state: 'failed' };
         if (input.kind === 'text') {
           const text = publicMuseText(t.assistant?.text || '');
-          if (!text || !t.assistant?.ready) throw Error();
-          return { state: 'completed', text };
+          const files: string[] = [];
+          if (input.turn) {
+            for (const file of t.files) {
+              const ext = file.path
+                .toLowerCase()
+                .match(/\.(?:txt|csv|md|pdf|json|png|jpg|jpeg|webp|mp4)$/)?.[0];
+              if (!ext || files.length >= 7) continue;
+              const limit = ext === '.mp4' ? 20000000 : 2097152;
+              if (file.byteLen && file.byteLen > limit) continue;
+              await download(c, file.path, file.byteLen, 'output-' + files.length, limit);
+              files.push(ext);
+            }
+          }
+          if ((!text || !t.assistant?.ready) && !files.length) throw Error();
+          return files.length ? { state: 'completed', text, files } : { state: 'completed', text };
         }
         const ext = input.kind === 'image' ? /\.(png|jpe?g|webp)$/i : /\.mp4$/i;
         const file = t.files.find((f) => ext.test(f.path) || f.mime?.startsWith(input.kind + '/'));

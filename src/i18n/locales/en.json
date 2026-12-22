@@ -1,4 +1,29 @@
 {
+  "threads": {
+    "disconnect": "Switch key",
+    "new": "New conversation",
+    "search": "Find by title or project",
+    "trash": "Trash",
+    "account": "Muse account · Remaining today (UTC)",
+    "auto": "Auto-select on send",
+    "limits": "Up to 7 images or documents, 2 MiB each, 2.8 MB total. Muse chat supports PDF, TXT, MD, JSON and CSV. Editing or extending requires one MP4 up to 20 MB.",
+    "invalid": "Check @mentions and the plan.",
+    "edit": "Edit video",
+    "extend": "Extend video",
+    "use": "Use as reference",
+    "copy": "Copy",
+    "fork": "Move answer to a new draft",
+    "pin": "Toggle pin",
+    "restore": "Restore",
+    "hint": "Ask Muse, drop files or mention @staff. The Muse account stays fixed. Task content expires within 72 hours.",
+    "attach": "Attach",
+    "mode": "Mode",
+    "text": "Chat",
+    "image": "Create image",
+    "video": "Create video",
+    "approve": "Approve and assign",
+    "expired": "Content expired"
+  },
   "agent": {
     "desk": {
       "studio": "Profiles & Studio",
@@ -369,6 +394,7 @@
     "status": "Connection Status:"
   },
   "nav": {
+    "conversations": "Conversations",
     "ai_agent": "AI Agent",
     "dashboard": "Dashboard",
     "quick_start": "Quick Start",

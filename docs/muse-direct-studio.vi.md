@@ -121,3 +121,15 @@ go build -buildvcs=false -mod=readonly -o /tmp/ai-gateway-check ./cmd/server
 ```
 
 Mã giao thức trong `backend/internal/musedirect/worker/gateway`, `museChoices.ts` và phần mô phỏng trong `protocol.test.ts` được điều chỉnh từ [AI-muse-4](https://github.com/mktminhqpbga-glitch/AI-muse-4/tree/5e8352403f98c2840b64e8db8b07f054b035210c/desktop), giữ thông báo MIT trong `worker/LICENSE`. Đăng nhập Muse và thay phiên hết hạn vẫn thực hiện thủ công. Trước khi bật cho người dùng, cần kiểm tra bằng tài khoản thử được phép, bao gồm proxy HTTP/WSS, quyền model, chi phí và chất lượng tệp media.
+
+## Cuộc trò chuyện trong CLI
+
+Vào **Cuộc trò chuyện** (`#/conversations`) và nhập khóa khách hàng đã cấp model. Khóa chỉ nằm trong bộ nhớ trang. Chọn tên, dự án và tài khoản Muse hoặc để tự động. Danh sách cho phép tìm theo tên hoặc dự án, ghim, đổi tên và khôi phục từ thùng rác. Thùng rác không xóa phiên bên Muse.
+
+- Một phòng gắn với tài khoản từ lần nhận việc Muse đầu tiên. Mỗi phòng chỉ chạy một lượt. Khi tài khoản bận hoặc hết lượt, việc vẫn chờ. Có thể hủy việc đang xếp hàng, chọn **Chuyển câu trả lời sang phòng mới**, chọn tài khoản khác và kiểm tra bản nháp trước khi gửi. Số còn lại tính theo bộ đếm nội bộ UTC.
+- Hỏi Muse với tối đa 7 ảnh hoặc tài liệu PDF, TXT, CSV, MD, JSON, mỗi tệp tối đa 2 MiB và tổng tối đa 2.800.000 byte. Tải tài liệu bằng `POST /v1/tenant/media?purpose=document`, truyền ID trong `references`. Tệp kết quả được hỗ trợ nằm trong `output.files`. Kiểm tra tệp tải về trước khi mở.
+- Chọn chế độ tạo ảnh, tạo video, sửa hoặc kéo dài. Chọn rõ ảnh tham chiếu hoặc MP4 nguồn. Các nút bên dưới kết quả giúp dùng lại đúng tệp. Tiến trình cập nhật theo trạng thái tác vụ. Dừng hủy việc còn xếp hàng và các bước tiếp theo, không thu hồi việc đã gửi cho nhà cung cấp.
+- Cấu hình nhân viên văn bản ở AI Agent. Dùng tối đa 6 tên như `@mai @lan` để gọi lần lượt. Giám đốc lập kế hoạch rồi chờ duyệt. Mỗi lượt sử dụng ngân sách của nhân viên tương ứng. Khi gọi nhân viên hoặc model văn bản ngoài Muse, hệ thống gửi tối đa 3.000 ký tự ngữ cảnh từ 6 lượt gần nhất cho model đó. Chỉ phối hợp các provider được phép nhận nội dung. Đóng phòng dừng điều phối phía giao diện. Tác vụ đã được máy chủ nhận vẫn có thể tra cứu.
+- Mỗi khóa có tối đa 500 phòng kể cả thùng rác, mỗi phòng 100 tác vụ. Nội dung theo chính sách dọn tác vụ 72 giờ, có thể hết hạn sớm khi đầy kho. Tên phòng và mã tác vụ vẫn được giữ. Các phiên khác trên cùng tài khoản có thể dùng chung bộ nhớ của Muse.
+- API dùng `GET/POST /v1/tenant/conversations` và `GET/PUT /v1/tenant/conversations/{id}`. Tạo với `title`, `project`, `account` (rỗng để tự chọn). Gửi lại siêu dữ liệu kèm `version` để sửa. Thêm `?conversation={id}` vào API tạo tác vụ của model, dùng `prompt` và một Idempotency-Key cho mỗi lượt. Các lệnh cũ không truyền tham số này vẫn chạy độc lập.
+- Khi khởi động lại, Gateway chỉ đọc lại phiên đã ghi nhận. Nếu lịch sử không khớp, không tự gửi lại. Với trạng thái chưa rõ, kiểm tra Kho tác vụ và đối soát trước khi tiếp tục. Nếu một lượt Muse thất bại và không thể xác minh số lượt, hãy mở phòng mới.

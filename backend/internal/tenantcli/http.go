@@ -797,18 +797,24 @@ func (a *API) videoReferencesEnabled(model Model) bool {
 func (a *API) ClientRoutes(g *gin.RouterGroup) {
 	g.Use(a.clientAudit(), a.clientAuth())
 	a.teamRoutes(g)
+	a.conversationRoutes(g)
 	a.projectRoutes(g)
 	a.toolRoutes(g)
 	g.POST("/media", func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, MaxMediaReferenceBytes+1024*1024)
-		file, _, err := c.Request.FormFile("file")
+		file, header, err := c.Request.FormFile("file")
 		if err != nil {
 			sendError(c, ErrInvalid)
 			return
 		}
 		defer file.Close()
 		identity := a.id(c)
-		item, err := a.Store.putMedia(identity.User.ID, identity.Key.ID, "", file, MaxMediaReferenceBytes, a.Store.HasMuseKey(identity.Key.ID) && c.Query("purpose") == "video-source")
+		var item Media
+		if a.Store.HasMuseKey(identity.Key.ID) && c.Query("purpose") == "document" {
+			item, err = a.Store.PutDocument(identity.User.ID, identity.Key.ID, "", header.Filename, file)
+		} else {
+			item, err = a.Store.putMedia(identity.User.ID, identity.Key.ID, "", file, MaxMediaReferenceBytes, a.Store.HasMuseKey(identity.Key.ID) && c.Query("purpose") == "video-source")
+		}
 		if err != nil {
 			sendError(c, err)
 			return
@@ -1002,12 +1008,42 @@ func (a *API) submit(c *gin.Context, modelID, kind, action string) {
 	if !bodyOK {
 		return
 	}
+	thread := c.Query("conversation")
+	var brief string
+	if thread != "" {
+		if json.Unmarshal(body["prompt"], &brief) != nil || len(thread) != 32 {
+			sendError(c, ErrInvalid)
+			return
+		}
+		if raw, ok := body["conversation_context"]; ok {
+			var context string
+			if kind != "text" || json.Unmarshal(raw, &context) != nil || len(context) > 14000 || len(context)+len(brief) > 16000 {
+				sendError(c, ErrInvalid)
+				return
+			}
+			delete(body, "conversation_context")
+			body["prompt"], _ = json.Marshal(context + brief)
+		}
+	}
 	payload, e := json.Marshal(body)
 	if e != nil {
 		sendError(c, ErrInvalid)
 		return
 	}
-	job, e := a.Store.submitFor(a.id(c), modelID, kind, action, c.GetHeader("Idempotency-Key"), payload, c.Query("employee"))
+	var job Job
+	requestKey := c.GetHeader("Idempotency-Key")
+	if thread != "" {
+		if len(requestKey) < 8 || len(requestKey) > 128 {
+			sendError(c, ErrInvalid)
+			return
+		}
+		job, e = a.Store.submitBound(a.id(c), modelID, kind, action, hashed("room:"+thread+":"+requestKey), payload, c.Query("employee"), bindThread(thread, brief))
+		if e == nil && job.Thread != thread {
+			e = ErrConflict
+		}
+	} else {
+		job, e = a.Store.submitFor(a.id(c), modelID, kind, action, requestKey, payload, c.Query("employee"))
+	}
 	if e != nil {
 		sendError(c, e)
 		return

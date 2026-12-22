@@ -1,4 +1,29 @@
 {
+  "threads": {
+    "disconnect": "切换密钥",
+    "new": "新对话",
+    "search": "按标题或项目查找",
+    "trash": "回收站",
+    "account": "Muse 账户 · 今日剩余 (UTC)",
+    "auto": "发送时自动选择",
+    "limits": "最多 7 个文件，每个 2 MiB，合计 2.8 MB。支持图片及 PDF、TXT、MD、JSON、CSV。编辑或延长需一个不超过 20 MB 的 MP4。",
+    "invalid": "检查 @员工和计划。",
+    "edit": "编辑视频",
+    "extend": "延长视频",
+    "use": "用作参考图",
+    "copy": "复制",
+    "fork": "将回复带入新草稿",
+    "pin": "切换置顶",
+    "restore": "恢复",
+    "hint": "向 Muse 提问，拖入文件或 @员工。对话绑定 Muse 账户，任务内容最多保留 72 小时。",
+    "attach": "附件",
+    "mode": "模式",
+    "text": "聊天",
+    "image": "生成图片",
+    "video": "生成视频",
+    "approve": "批准并分配",
+    "expired": "内容已过期"
+  },
   "agent": {
     "desk": {
       "studio": "档案和工作室",
@@ -369,6 +394,7 @@
     "status": "连接状态:"
   },
   "nav": {
+    "conversations": "对话",
     "ai_agent": "AI Agent",
     "dashboard": "仪表盘",
     "quick_start": "快速开始",

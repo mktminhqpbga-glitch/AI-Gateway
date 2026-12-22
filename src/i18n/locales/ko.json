@@ -1,4 +1,29 @@
 {
+  "threads": {
+    "disconnect": "키 변경",
+    "new": "새 대화",
+    "search": "제목 또는 프로젝트 검색",
+    "trash": "휴지통",
+    "account": "Muse 계정 · 오늘 남은 횟수 (UTC)",
+    "auto": "전송 시 자동 선택",
+    "limits": "파일 최대 7개, 각각 2 MiB, 총 2.8 MB. 이미지 및 PDF, TXT, MD, JSON, CSV 지원. 편집 및 연장은 20 MB 이하 MP4 하나가 필요합니다.",
+    "invalid": "@직원과 계획을 확인하세요.",
+    "edit": "동영상 편집",
+    "extend": "동영상 연장",
+    "use": "참조로 사용",
+    "copy": "복사",
+    "fork": "새 초안에 답변 사용",
+    "pin": "고정 전환",
+    "restore": "복원",
+    "hint": "Muse에 질문하거나 파일을 놓거나 @직원을 부르세요. 계정은 고정되고 작업 내용은 최대 72시간 유지됩니다.",
+    "attach": "첨부",
+    "mode": "모드",
+    "text": "채팅",
+    "image": "이미지 생성",
+    "video": "동영상 생성",
+    "approve": "승인 및 할당",
+    "expired": "내용 만료"
+  },
   "agent": {
     "desk": {
       "studio": "프로필 및 스튜디오",
@@ -369,6 +394,7 @@
     "status": "연결 상태:"
   },
   "nav": {
+    "conversations": "대화",
     "ai_agent": "AI Agent",
     "dashboard": "대시보드",
     "quick_start": "빠른 시작",
