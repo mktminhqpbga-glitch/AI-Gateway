@@ -1,8 +1,26 @@
 # Muse HTTP và Studio cho AI-Gateway
 
-Tích hợp trên nền AI-Gateway `c4062a29600b353db1987a054f64504c89c8cbe3`. Chỉ bật Muse trực tiếp khi đã cấu hình tài khoản. Giữ nguyên plugin `muse-web-video` và luồng AI Agent cũ. Chưa kiểm chứng với tài khoản Muse thật.
+Bản tích hợp hai nhánh `main` (544b6cd) và `work` (20a45ad). Chỉ bật Muse trực tiếp khi đã cấu hình tài khoản. Giữ nguyên plugin `muse-web-video` và luồng AI Agent cũ. Chưa kiểm chứng với tài khoản Muse thật.
 
-## Cấu hình quản trị
+## Nhập nhiều tài khoản từ giao diện
+
+1. Mở trang quản trị trên chính máy Gateway ở `http://127.0.0.1:8317/management.html`. Trong **Khách hàng & API**, tạo khách hàng với model video `muse-http-video`, giá và ngân sách mong muốn. Có thể dùng một khóa hiện có nếu đã cấp quyền model này.
+2. Mở **Muse HTTP · Nhóm tài khoản Muse**, chọn đúng khách hàng và khóa đích. Chuẩn bị tệp JSON cục bộ như ví dụ dưới đây, thay dữ liệu mẫu bằng phiên được phép sử dụng. Chọn tệp rồi bấm **Nhập tài khoản**. Giữ tệp riêng tư và không gửi cookie qua chat. Thao tác nhập chỉ kiểm tra cấu trúc và lưu phiên. Nó không thực hiện đăng nhập hay tạo video thử. Hàng đợi có sẵn của khóa đó có thể nhận tài khoản mới ngay sau khi nhập.
+
+```json
+[
+  {"id":"video-01","cookie":"session=EXAMPLE_1","daily_limit":5,"proxy":""},
+  {"id":"video-02","cookie":"session=EXAMPLE_2","daily_limit":8,"proxy":"http://127.0.0.1:8080"}
+]
+```
+
+3. ID dài 2–64 ký tự, bắt đầu bằng chữ thường, chỉ dùng a–z, chữ số và dấu gạch ngang. Hạn mức là số nguyên 1–1.000.000. Dùng một phiên duy nhất cho từng tài khoản. Hệ thống phát hiện chuỗi cookie trùng, không thể nhận biết hai phiên khác nhau thuộc cùng tài khoản thực. Nếu có dòng sai hoặc trùng, sửa tệp và nhập lại cả lô. Không tự ghi đè phiên cũ.
+4. Vào **AI Agent**, kết nối bằng khóa khách hàng vừa chọn. Tạo và lưu nhân viên dùng model video trên. Trong Studio bật Batch, nhập mỗi cảnh một dòng. Chọn tùy chọn gửi song song nếu muốn gửi tối đa ba tác vụ mỗi đợt. Mỗi tài khoản chỉ xử lý một tác vụ tại một thời điểm. Model video Muse HTTP tạo mới có giới hạn mặc định ba luồng. Model đã có giữ cấu hình cũ. Giới hạn thực tế còn phụ thuộc số tài khoản rảnh, quota, quyền, ngân sách và giới hạn của model.
+5. Làm mới bảng tài khoản để xem lượt đã dùng, số lượt còn lại và trạng thái. Tạm dừng chặn việc cấp tác vụ mới. Khi đóng trình duyệt, Gateway vẫn xử lý tác vụ đã nhận. Muốn giao trọn lô để xử lý nền, dùng **Dự án & Workflow** và tạo các bước độc lập.
+
+Quản trị viên có thể gửi mảng JSON trên đến `POST /v8/management/tenants/muse-http/accounts/import/{key_id}` với xác thực quản trị trên loopback. Tối đa 256 tài khoản tổng cộng và 4 MiB sau tuần tự hóa. Nếu có trường `key_id`, giá trị phải trùng khóa đích. Chỉ hỗ trợ thêm tài khoản đang bật. Dữ liệu lưu dạng văn bản tại `tenant-platform/muse-accounts.json` cạnh cấu hình Gateway, quyền 0600, hoặc theo `MUSE_HTTP_ACCOUNTS_FILE` nếu đã đặt. HTTP 409 báo có thay đổi ngoài ứng dụng, cần đối chiếu tệp trước khi khởi động lại.
+
+## Cấu hình quản trị bằng tệp
 
 1. Dùng Go theo `backend/go.mod` để build server và Bun 1.4.3 để build giao diện. Khi bật Muse, tiến trình Gateway cũng cần tìm được Bun qua đường dẫn tuyệt đối trong PATH. Mã client được nhúng trong binary Go và chạy theo từng job, không cài Muse4AI, không mở cổng phụ, không gọi Copilot Cloud.
 2. Chuẩn bị một khóa khách hàng hợp lệ trong Gateway. Lấy `key_id` từ `GET /v1/tenant/usage` bằng khóa đó. Đây là ID 32 ký tự hex, khác chuỗi bí mật `agw_…`.
@@ -21,7 +39,7 @@ Tích hợp trên nền AI-Gateway `c4062a29600b353db1987a054f64504c89c8cbe3`. C
 ]
 ```
 
-4. Đặt `MUSE_HTTP_ACCOUNTS_FILE` trỏ tới tệp rồi khởi động lại Gateway. Một file nhận tối đa 64 mục. Proxy rỗng dùng kết nối trực tiếp. Proxy có cấu hình chỉ nhận HTTP với host và cổng. Cùng cấu hình được truyền cho HTTPS và WSS. Đổi cookie, proxy hoặc trạng thái cần khởi động lại. Không tái sử dụng ID tài khoản cho người khác. Dùng một khóa khách hàng cho một hoặc nhiều tài khoản độc lập.
+4. Đặt `MUSE_HTTP_ACCOUNTS_FILE` trỏ tới tệp rồi khởi động lại Gateway. Một file nhận tối đa 256 mục. Proxy rỗng dùng kết nối trực tiếp. Proxy có cấu hình chỉ nhận HTTP với host và cổng. Cùng cấu hình được truyền cho HTTPS và WSS. Đổi cookie, proxy hoặc trạng thái cần khởi động lại. Không tái sử dụng ID tài khoản cho người khác. Dùng một khóa khách hàng cho một hoặc nhiều tài khoản độc lập.
 5. Kiểm tra `GET /v8/management/tenants/muse-http/accounts` với xác thực quản trị. Trả số lượt đã cấp trong ngày UTC, ID và trạng thái cấu hình proxy. Không trả cookie hay URL proxy. Danh sách rỗng nếu chưa bật. Đây là bộ đếm cục bộ, không phản ánh số dư bên Muse.
 6. Trong bảng tài khoản Muse, quản trị viên có thể tạm ngừng cấp việc mới hoặc hạ trần ngày bằng `PUT /v8/management/tenants/muse-http/accounts/{id}` với `{"paused":false,"limit":12}`. Số 0 dùng lại trần của tệp. Thay đổi này không hủy việc đã gửi.
 7. Dùng danh mục quản trị để cấu hình model và cấp quyền cho khóa đã gắn. Chọn đơn vị `request` và `max_units=1`. Khi tạo khóa mới cần cập nhật `key_id` tương ứng. Kiểm tra bằng `GET /v1/tenant/models` của chính khóa đó, dùng trường `id` thực tế cho đường dẫn. Alias tạo bởi Gateway có thể có tiền tố `cli-video-`, `cli-image-` hoặc `cli-text-`.
@@ -46,8 +64,8 @@ Tích hợp trên nền AI-Gateway `c4062a29600b353db1987a054f64504c89c8cbe3`. C
 
 - Nhận HTTP 202 rồi đọc `GET /v1/tenant/jobs/{job_id}`. Tải bằng `GET /v1/tenant/media/{media_id}` với khóa ban đầu. Nếu Muse chỉ trả văn bản cho job media, Gateway đánh dấu lỗi, không trả video giả.
 - Khi nhận việc, Gateway lưu nguyên tử ID phiên, tài khoản và một lượt hạn mức. Mỗi tài khoản chỉ chạy một việc đồng thời. Khi hết lượt, việc còn trong hàng đợi tới ngày UTC kế tiếp hoặc được hủy. Lượt cục bộ tính cả lần kết nối không thành công. Phí khách hàng vẫn theo cơ chế giữ chỗ và quyết toán của Gateway.
-- Sau gián đoạn chỉ đọc phiên đã ghi. Nếu không thể xác nhận kết quả, giữ trạng thái unknown và khoản dự phòng. Quản trị viên có thể dùng `POST /v0/management/tenants/jobs/{job_id}/resume` để đọc lại. Không tự gửi lại prompt. Nếu crash xảy ra sau khi ghi phiên nhưng trước khi gửi, vẫn phải đối soát thủ công. Timeout chat và ảnh 10 phút, video 15 phút, chỉnh sửa và kéo dài 30 phút.
-- Khi cần tắt, dừng nhận việc mới, xử lý các việc đang chạy, gỡ biến môi trường và khởi động lại. Không xóa file dữ liệu. Nếu dùng lại binary cũ, việc mới liên quan Muse và nhân viên cần được đối soát trước.
+- Sau gián đoạn chỉ đọc phiên đã ghi. Nếu không thể xác nhận kết quả, giữ trạng thái unknown và khoản dự phòng. Quản trị viên có thể dùng `POST /v8/management/tenants/jobs/{job_id}/resume` để đọc lại. Không tự gửi lại prompt. Nếu crash xảy ra sau khi ghi phiên nhưng trước khi gửi, vẫn phải đối soát thủ công. Timeout chat và ảnh 10 phút, video 15 phút, chỉnh sửa và kéo dài 30 phút.
+- Khi cần tắt, dừng nhận việc mới, xử lý các việc đang chạy, chuyển tệp tài khoản sang nơi bảo quản riêng, kiểm tra cả đường dẫn mặc định trước khi gỡ biến môi trường và khởi động lại. Không xóa file dữ liệu. Nếu dùng lại binary cũ, việc mới liên quan Muse và nhân viên cần được đối soát trước.
 
 ## AI Agent → Đội ngũ AI · Studio & Batch
 
@@ -55,7 +73,7 @@ Dùng khóa khách hàng đã có quyền, thêm nhân viên, nhập tên, vai t
 
 - `GET /v1/tenant/team` và `PUT /v1/tenant/team` dùng chung khóa. Mỗi lần ghi gửi version vừa đọc, nếu nhận 409 hãy xuất bản đang sửa và tải lại dữ liệu mới. File JSON xuất chứa hồ sơ và kiến thức, không bao gồm lịch sử tác vụ, tài khoản hoặc khóa. Nhập chỉ tạo bản nháp tới khi lưu.
 - Gắn `?employee={id}` vào đường dẫn tạo job. Server kiểm tra quyền model, thêm hồ sơ, lưu dự án và giữ chỗ theo ngân sách nhân viên trong tháng UTC. Số 0 cho phép không giới hạn ở cấp nhân viên. Hạn mức người dùng và khóa vẫn áp dụng. Người sở hữu khóa có thể sửa hồ sơ và chạy job ngoài Studio, vì vậy cần dùng hạn mức khóa để giới hạn chi tiêu tổng.
-- Studio hiển thị trạng thái theo polling, xem trước tệp khi người dùng yêu cầu. Batch tối đa 20 dòng, tuần tự ở trình duyệt. Đóng trang hoặc dừng sẽ ngừng lên lịch các dòng tiếp theo. Job đã nhận vẫn ở Gateway. Kiểm tra Kho tác vụ trước khi gửi lại nếu mất phản hồi.
+- Studio hiển thị trạng thái theo polling, xem trước tệp khi người dùng yêu cầu. Batch tối đa 20 dòng, mặc định tuần tự. Với video Muse HTTP có thể bật đợt ba dòng. Đóng trang ngừng giao các dòng tiếp theo. Nút Dừng yêu cầu hủy các tác vụ trong đợt còn xếp hàng. Tác vụ đã chạy có thể vẫn phát sinh phí. Nếu có lỗi hoặc kết quả chưa rõ, các đợt tiếp theo không được tự gửi. Kiểm tra Kho tác vụ trước khi gửi lại nếu mất phản hồi.
 
 ## Dự án, Canvas và lịch chạy
 
@@ -94,10 +112,12 @@ Dùng `GET /v1/tenant/mcp` để liệt kê máy chủ. Gửi `{}` tới `POST /
 ```sh
 bun install --frozen-lockfile
 bun run verify
+bun test backend/internal/musedirect/protocol.test.ts
 cd backend
-go test ./internal/tenantcli ./internal/musedirect ./internal/api
+go test ./internal/tenantcli ./internal/musedirect
+go test ./internal/api -run TestMuseBatchLifecycle
 go test -race ./internal/tenantcli ./internal/musedirect
-go build -o /tmp/ai-gateway-check ./cmd/server
+go build -buildvcs=false -mod=readonly -o /tmp/ai-gateway-check ./cmd/server
 ```
 
 Mã giao thức trong `backend/internal/musedirect/worker/gateway`, `museChoices.ts` và phần mô phỏng trong `protocol.test.ts` được điều chỉnh từ [AI-muse-4](https://github.com/mktminhqpbga-glitch/AI-muse-4/tree/5e8352403f98c2840b64e8db8b07f054b035210c/desktop), giữ thông báo MIT trong `worker/LICENSE`. Đăng nhập Muse và thay phiên hết hạn vẫn thực hiện thủ công. Trước khi bật cho người dùng, cần kiểm tra bằng tài khoản thử được phép, bao gồm proxy HTTP/WSS, quyền model, chi phí và chất lượng tệp media.

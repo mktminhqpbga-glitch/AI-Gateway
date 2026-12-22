@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Muse Video · AI-Gateway</title>
+  <link rel="stylesheet" href="/management/muse/muse.css">
+  <script defer src="/management/muse/muse.js"></script>
+</head>
+<body>
+  <main>
+    <nav aria-label="Quản lý AI-Gateway">
+      <a href="/management.html">Quản lý CLIProxyAPI</a>
+      <a href="/management/tenants/">Khách hàng &amp; API</a>
+    </nav>
+    <h1>Muse Video</h1>
+    <section aria-labelledby="account">
+      <h2 id="account">Tài khoản Muse</h2>
+      <form id="session">
+        <label for="password">Khóa quản trị CLIProxyAPI</label>
+        <input id="password" type="password" required autocomplete="off">
+        <div class="actions">
+          <button id="check" type="submit">Kiểm tra phiên</button>
+          <button id="open" type="button" disabled>Mở đăng nhập Muse Web</button>
+        </div>
+      </form>
+      <p id="status" role="status">Nhập khóa quản trị để kiểm tra worker và phiên đăng nhập.</p>
+      <details id="setup" hidden>
+        <summary>Khởi động worker Muse</summary>
+        <p>Chạy lệnh này từ thư mục AI-Gateway trên máy chạy worker.</p>
+        <pre><code id="command"></code></pre>
+        <p>Sau khi worker khởi động, bấm <strong>Kiểm tra phiên</strong> để mở đăng nhập.</p>
+      </details>
+    </section>
+  </main>
+</body>
+</html>

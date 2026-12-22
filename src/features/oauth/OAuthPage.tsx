@@ -5,6 +5,7 @@ import { useRevealGroup } from '@/hooks/motion';
 import { useAuthStore, useThemeStore } from '@/stores';
 import iconVertex from '@/assets/icons/vertex.svg';
 import iconCodex from '@/assets/icons/codex.svg';
+import iconMeta from '@/assets/icons/meta.svg';
 import { KIMI_DISPLAY_NAME } from '@/features/providers/kimi';
 import { OAuthHeader } from './components/OAuthHeader';
 import { LoginProxyField } from './components/LoginProxyField';
@@ -13,6 +14,7 @@ import { SponsorCard, type SponsorCardSite } from './components/SponsorCard';
 import { OAuthFlowDialog, type DialogHeading } from './components/OAuthFlowDialog';
 import { VertexImportDialog } from './components/VertexImportDialog';
 import { SiwcBindDialog } from './components/SiwcBindDialog';
+import { MuseVideoLoginDialog } from './components/MuseVideoLoginDialog';
 import {
   useOAuthFlows,
   usePluginOAuthProviders,
@@ -58,6 +60,7 @@ export function OAuthPage() {
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [siwcOpen, setSiwcOpen] = useState(false);
+  const [museVideoOpen, setMuseVideoOpen] = useState(false);
   // 每次打开换新 key 重新挂载（全新选择与会话）；关闭后保持挂载，让退出动画走完
   const [siwcKey, setSiwcKey] = useState(0);
   const openSiwc = () => {
@@ -231,6 +234,13 @@ export function OAuthPage() {
             index={regularCards.length + tileIndexOffset + 1}
             onOpen={openSiwc}
           />
+          <ProviderTile
+            label={t('muse_video_login.title')}
+            caption={t('muse_video_login.caption')}
+            icon={iconMeta}
+            index={regularCards.length + tileIndexOffset + 2}
+            onOpen={() => setMuseVideoOpen(true)}
+          />
         </div>
       </section>
 
@@ -268,6 +278,10 @@ export function OAuthPage() {
         onViewAuthFiles={viewAuthFiles}
         onClose={closeDialog}
       />
+
+      {museVideoOpen && (
+        <MuseVideoLoginDialog key={apiBase} onClose={() => setMuseVideoOpen(false)} />
+      )}
 
       {siwcKey > 0 && (
         <SiwcBindDialog

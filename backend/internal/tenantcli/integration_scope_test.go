@@ -88,6 +88,18 @@ func TestTenantThreeCustomersScopesAndAuditOffline(t *testing.T) {
 			t.Fatalf("key %d leaked models: %+v", i, payload.Data)
 		}
 	}
+	filtered := request("GET", "/v1/tenant/models?available=true", keySecrets[2], "")
+	var available struct {
+		Data []struct{ ID string }
+	}
+	if filtered.Code != 200 || json.Unmarshal(filtered.Body.Bytes(), &available) != nil || len(available.Data) != 2 {
+		t.Fatalf("available catalog did not exclude the unsupported video: %d %s", filtered.Code, filtered.Body.String())
+	}
+	for _, model := range available.Data {
+		if model.ID == "sample-video" {
+			t.Fatal("unsupported video was advertised as available")
+		}
+	}
 	if rec := request("POST", "/v1/tenant/models/sample-image/image/generate", keySecrets[0], `{"prompt":"test"}`); rec.Code != 403 {
 		t.Fatalf("Text-only key could create an image: %d %s", rec.Code, rec.Body.String())
 	}

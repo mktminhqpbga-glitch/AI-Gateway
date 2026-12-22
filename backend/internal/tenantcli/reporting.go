@@ -38,7 +38,7 @@ type TenantStats struct {
 }
 
 func (s *Store) Stats(from, to time.Time) (TenantStats, error) {
-	result := TenantStats{ByKind: map[string]int{"text": 0, "image": 0, "video": 0}, JobsByKind: map[string]int{"text": 0, "image": 0, "video": 0}, JobStatuses: map[string]int{}, ByProvider: map[string]int{}, ByModel: map[string]int{}, ByCustomer: map[string]int{}, Scope: "native-tenant-only"}
+	result := TenantStats{ByKind: map[string]int{"text": 0, "image": 0, "video": 0, "voice": 0}, JobsByKind: map[string]int{"text": 0, "image": 0, "video": 0, "voice": 0}, JobStatuses: map[string]int{}, ByProvider: map[string]int{}, ByModel: map[string]int{}, ByCustomer: map[string]int{}, Scope: "native-tenant-only"}
 	if !from.IsZero() {
 		result.From = from.UTC().Format(time.RFC3339)
 	}

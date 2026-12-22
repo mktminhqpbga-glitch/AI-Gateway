@@ -81,6 +81,7 @@ func TestFetchLatestAssetOmitsAuthorizationWithoutToken(t *testing.T) {
 }
 
 func TestAutoUpdateSkipReason(t *testing.T) {
+	t.Setenv("AI_GATEWAY_UPDATE_DIR", "")
 	tests := []struct {
 		name       string
 		cfg        *config.Config
@@ -132,5 +133,9 @@ func TestAutoUpdateSkipReason(t *testing.T) {
 				t.Fatalf("autoUpdateSkipReason() = (%q, %t), want (%q, %t)", gotReason, gotSkip, tt.wantReason, tt.wantSkip)
 			}
 		})
+	}
+	t.Setenv("AI_GATEWAY_UPDATE_DIR", t.TempDir())
+	if reason, skip := autoUpdateSkipReason(&config.Config{}); !skip || reason != "local source supervisor manages the control panel" {
+		t.Fatalf("release updater would replace the bundled panel: %q, %t", reason, skip)
 	}
 }

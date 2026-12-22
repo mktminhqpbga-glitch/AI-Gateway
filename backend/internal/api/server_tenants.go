@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/MoeForge/moego/json"
-	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/musedirect"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/tenantcli"
@@ -22,17 +21,35 @@ import (
 
 // setupTenantClientRoutes installs the tenant system inside the SAME CLIProxyAPI process.
 // No sidecar, new browser, extra TCP port or legacy API key migration is required.
-func (s *Server) setupTenantClientRoutes() {
+func (s *Server) setupTenantClientRoutes() error {
 	if s == nil || s.engine == nil {
-		return
+		return nil
 	}
 	dbPath := filepath.Join(filepath.Dir(s.configFilePath), "tenant-platform", "tenants.db")
 	store, err := tenantcli.Open(dbPath)
 	if err != nil {
 		log.WithError(err).Error("tenant platform unavailable; keeping legacy routes unchanged")
-		return
+		return err
 	}
-	direct, loadErr := musedirect.Load(os.Getenv("MUSE_HTTP_ACCOUNTS_FILE"), store)
+	if s.gatewayCore != nil {
+		models, err := store.Models()
+		if err != nil {
+			_ = store.Close()
+			return err
+		}
+		for _, model := range models {
+			if model.Enabled && model.Kind == "video" && model.Provider != tenantcli.MuseProvider && (model.Provider != museVideoProvider || model.UpstreamModel != museVideoModel) {
+				_ = store.Close()
+				return fmt.Errorf("tenant video route %q needs the integrated deployment", model.ID)
+			}
+		}
+	}
+	file := os.Getenv("MUSE_HTTP_ACCOUNTS_FILE")
+	if file == "" {
+		file = filepath.Join(filepath.Dir(dbPath), "muse-accounts.json")
+	}
+	direct, loadErr := musedirect.Load(file, store)
+	s.museDirect = direct
 	if loadErr != nil {
 		log.WithError(loadErr).Warn("Muse HTTP tắt, giữ các provider đang có")
 	}
@@ -44,15 +61,19 @@ func (s *Server) setupTenantClientRoutes() {
 			_, err := parseVeoInput(payload)
 			return err
 		}
-		return validateTenantChatVideo(model, payload["messages"])
+		if isTenantGeminiVoice(model) {
+			_, err := parseGeminiVoiceInput(payload)
+			return err
+		}
+		return nil
 	}
 	handler := openai.NewOpenAIAPIHandler(s.handlers)
 	executor := func(ctx context.Context, job tenantcli.Job) (json.RawMessage, int64, string, error) {
 		if job.Snapshot.Provider == tenantcli.MuseProvider {
 			return direct.Execute(ctx, store, job)
 		}
-		if isTenantVeoModel(job.Snapshot) {
-			return s.executeTenantVeo(ctx, store, job)
+		if isTenantGeminiVoice(job.Snapshot) {
+			return s.executeTenantGeminiVoice(ctx, store, job)
 		}
 		var payload map[string]any
 		if err := json.Unmarshal(job.Input, &payload); err != nil {
@@ -61,7 +82,26 @@ func (s *Server) setupTenantClientRoutes() {
 		payload["model"] = job.Snapshot.UpstreamModel
 		payload["stream"] = false
 		if job.Kind == "video" && job.Snapshot.Provider == museVideoProvider && job.Snapshot.UpstreamModel == museVideoModel {
-			return executeTenantMuseVideo(ctx, configuredMuseVideoPlugin(), store, job, payload)
+			return executeTenantMuseVideo(ctx, s.museWorkerForJob(ctx), store, job, payload)
+		}
+		if job.Kind == "video" {
+			if s.gatewayCore != nil {
+				// A native upstream receipt cannot safely restore its selected credential
+				// over the public HTTP API. Preserve the job for manual reconciliation.
+				return nil, 0, job.UpstreamJobID, fmt.Errorf("native video receipt is unavailable in Gateway mode")
+			}
+			if isTenantVeoModel(job.Snapshot) {
+				if !s.useLegacyVeoAdapter(ctx, job) {
+					return s.executeTenantVeo(ctx, store, job)
+				}
+				if job.UpstreamJobID != "" {
+					// Polling an existing operation does not need the original upload.
+					delete(payload, "references")
+				} else if err := tenantReferenceData(store, job, payload); err != nil {
+					return nil, 0, "", err
+				}
+				return s.executeTenantVertexVeo(ctx, store, job, payload)
+			}
 		}
 		if err := tenantReferenceData(store, job, payload); err != nil {
 			return nil, 0, "", err
@@ -81,6 +121,20 @@ func (s *Server) setupTenantClientRoutes() {
 				path = "/v1/images/edits"
 			}
 			payload["response_format"] = "b64_json"
+		} else if job.Kind == "voice" && tenantVoiceRouteAvailable(job.Snapshot.Provider, job.Snapshot.UpstreamModel) {
+			path = "/v1/audio/speech"
+			if _, ok := payload["input"]; !ok {
+				if text, found := payload["text"]; found {
+					payload["input"] = text
+				} else {
+					payload["input"] = payload["prompt"]
+				}
+			}
+			delete(payload, "prompt")
+			delete(payload, "task")
+			if _, found := payload["response_format"]; !found {
+				payload["response_format"] = "mp3"
+			}
 		} else {
 			return nil, 0, "", fmt.Errorf("unsupported tenant model kind")
 		}
@@ -90,42 +144,57 @@ func (s *Server) setupTenantClientRoutes() {
 		}
 		maxBody := 1024 * 1024
 		if job.Kind == "text" && job.Action == "generate" {
-			// The tenant submission handler validates inline video before queueing.
+			// Store.Submit validates and bounds chat attachments before queueing.
 			maxBody = tenantcli.MaxTenantVideoChatJSONBytes + 64*1024
 		} else if job.Action == "edit" {
 			maxBody = 30 * 1024 * 1024
 		}
-		if len(body) > maxBody {
+		// Large chat inputs have already been bounded and validated by Store.Submit.
+		if len(body) > maxBody && job.InputBlobBytes == 0 {
 			return nil, 0, "", fmt.Errorf("request too large")
 		}
-		rec := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(rec)
+		var raw []byte
+		var status int
 		traceCtx := store.TraceContext(ctx, job.ID)
-		req, err := http.NewRequestWithContext(traceCtx, http.MethodPost, path, bytes.NewReader(body))
-		if err != nil {
-			return nil, 0, "", err
-		}
-		req.Header.Set("Content-Type", "application/json")
-		c.Request = req
-		c.Set("userApiKey", "tenant:"+job.KeyID)
-		c.Set("accessProvider", "tenant-native")
-		if job.Kind == "text" {
-			handler.ChatCompletions(c)
-		} else if job.Action == "edit" {
-			handler.ImagesEdits(c)
-		} else {
-			handler.ImagesGenerations(c)
-		}
-		if rec.Code < 200 || rec.Code >= 300 {
-			if job.Kind == "text" && (rec.Code == http.StatusUnauthorized || rec.Code == http.StatusForbidden) {
-				return nil, 0, "", fmt.Errorf("nhà cung cấp từ chối xác thực (HTTP %d): %w", rec.Code, tenantcli.ErrTerminalUpstreamFailure)
+		if s.gatewayCore != nil {
+			raw, status, err = s.gatewayCore.execute(traceCtx, http.MethodPost, path, body)
+			if err != nil {
+				return nil, 0, "", err
 			}
-			return nil, 0, "", fmt.Errorf("upstream HTTP %d", rec.Code)
+		} else {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			req, err := http.NewRequestWithContext(traceCtx, http.MethodPost, path, bytes.NewReader(body))
+			if err != nil {
+				return nil, 0, "", err
+			}
+			req.Header.Set("Content-Type", "application/json")
+			c.Request = req
+			c.Set("userApiKey", "tenant:"+job.KeyID)
+			c.Set("accessProvider", "tenant-native")
+			if job.Kind == "text" {
+				handler.ChatCompletions(c)
+			} else if job.Kind == "voice" {
+				handler.AudioSpeech(c)
+			} else if job.Action == "edit" {
+				handler.ImagesEdits(c)
+			} else {
+				handler.ImagesGenerations(c)
+			}
+			if rec.Body.Len() > gatewayResponseLimit {
+				return nil, 0, "", fmt.Errorf("upstream response too large")
+			}
+			raw, status = rec.Body.Bytes(), rec.Code
 		}
-		if rec.Body.Len() > 32*1024*1024 {
-			return nil, 0, "", fmt.Errorf("upstream response too large")
+		if status < 200 || status >= 300 {
+			if job.Kind == "text" && (status == http.StatusUnauthorized || status == http.StatusForbidden) {
+				return nil, 0, "", fmt.Errorf("nhà cung cấp từ chối xác thực (HTTP %d): %w", status, tenantcli.ErrTerminalUpstreamFailure)
+			}
+			return nil, 0, "", fmt.Errorf("upstream HTTP %d", status)
 		}
-		raw := append([]byte(nil), rec.Body.Bytes()...)
+		if job.Kind == "voice" {
+			return saveTenantVoiceOutput(store, job, raw)
+		}
 		var response map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &response); err != nil {
 			return nil, 0, "", err
@@ -156,12 +225,27 @@ func (s *Server) setupTenantClientRoutes() {
 		return raw, usage, "", nil
 	}
 	a := tenantcli.NewAPI(store, executor)
+	a.VoiceAvailable = func() bool {
+		catalog, err := s.tenantCoreCatalog(context.Background())
+		if err != nil {
+			return false
+		}
+		for _, entry := range catalog {
+			if s.tenantCatalogVoiceAvailable(entry) {
+				return true
+			}
+		}
+		return false
+	}
 	a.MediaEnabled = func(m tenantcli.Model, action string) bool {
 		if m.Provider == tenantcli.MuseProvider {
-			return len(store.MuseAccounts) > 0 && tenantcli.MuseKind(m.UpstreamModel) == m.Kind && (action == "generate" || m.Kind == "image" && action == "edit")
+			return len(store.MuseSnapshot()) > 0 && tenantcli.MuseKind(m.UpstreamModel) == m.Kind && (action == "generate" || m.Kind == "image" && action == "edit")
+		}
+		if m.Kind == "voice" {
+			return action == "generate" && m.PricingUnit == "request" && s.tenantVoiceModelReady(m.Provider, m.UpstreamModel)
 		}
 		if m.Kind == "video" {
-			return action == "generate" && s.tenantVideoAvailable(m)
+			return action == "generate" && s.tenantVideoAvailable(context.Background(), m)
 		}
 		return m.Kind == "image" && action == "edit" && tenantImageEndpointSupportsModel(m.UpstreamModel)
 	}
@@ -180,38 +264,32 @@ func (s *Server) setupTenantClientRoutes() {
 		a.ServeUI(c)
 	})
 	a.Start()
-}
-
-func validateTenantChatVideo(model tenantcli.Model, messages json.RawMessage) error {
-	isGPT := model.Provider == "openai" && strings.HasPrefix(strings.ToLower(model.UpstreamModel), "gpt-")
-	if model.Kind != "text" || (model.Provider != "codex" && !isGPT) {
-		return nil
-	}
-	for _, message := range ojson.ParseBytes(messages).Array() {
-		for _, part := range message.Get("content").Array() {
-			if part.Get("type").String() == "video_url" {
-				return fmt.Errorf("%w. Model GPT/Codex này không đọc video trực tiếp. Chọn một model Gemini hỗ trợ đầu vào video.", tenantcli.ErrInvalid)
-			}
-		}
-	}
 	return nil
 }
 
-func (s *Server) tenantVideoAvailable(model tenantcli.Model) bool {
-	if isTenantVeoModel(model) {
-		if model.PricingUnit != "request" {
-			return false
-		}
-		found, _ := s.veoCandidates(model.UpstreamModel)
-		return found
+// tenantVoiceRouteAvailable identifies the legacy xAI speech routes.
+func tenantVoiceRouteAvailable(provider, model string) bool {
+	if provider != "xai" {
+		return false
 	}
-	if model.Provider == museVideoProvider && model.UpstreamModel == museVideoModel {
-		return model.PricingUnit == "request" && configuredMuseVideoPlugin() != nil
+	switch strings.ToLower(strings.TrimSpace(model)) {
+	case "grok-tts", "grok-voice-tts-1.0":
+		return true
+	default:
+		return false
 	}
-	if strings.EqualFold(model.Provider, "xai") {
-		switch strings.ToLower(strings.TrimSpace(model.UpstreamModel)) {
-		case "grok-imagine-video", "grok-imagine-video-1.5", "grok-imagine-video-1.5-lite", "grok-imagine-video-1.5-preview", "sora-2":
-			return true
+}
+
+func (s *Server) tenantVoiceModelReady(provider, model string) bool {
+	catalog, err := s.tenantCoreCatalog(context.Background())
+	if err != nil {
+		return false
+	}
+	for _, entry := range catalog {
+		id, _ := entry["id"].(string)
+		owner, _ := entry["owned_by"].(string)
+		if id == model && owner == provider {
+			return s.tenantCatalogVoiceAvailable(entry)
 		}
 	}
 	return false
@@ -225,6 +303,25 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 	}
 	group := mgmt.Group("/tenants")
 	s.tenantAPI.AdminRoutes(group)
+	if mgmt.BasePath() == "/v8/management" {
+		group.POST("/muse-http/accounts/import/:key", s.importMuseAccounts)
+		group.PUT("/muse-http/accounts/:id", func(c *gin.Context) {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+			var req struct {
+				Paused *bool `json:"paused"`
+				Limit  *int  `json:"limit"`
+			}
+			if c.ShouldBindJSON(&req) != nil || req.Paused == nil || req.Limit == nil {
+				c.AbortWithStatus(400)
+				return
+			}
+			if e := s.tenantAPI.Store.SetMusePolicy(c.Param("id"), tenantcli.MusePolicy{Paused: *req.Paused, Limit: *req.Limit}); e != nil {
+				c.AbortWithStatus(400)
+				return
+			}
+			c.JSON(200, gin.H{"ok": true})
+		})
+	}
 	group.GET("/muse-http/accounts", func(c *gin.Context) {
 		rows, err := s.tenantAPI.Store.MuseReport()
 		if err != nil {
@@ -262,22 +359,24 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Dữ liệu tạo tài khoản không hợp lệ"})
 			return
 		}
-		if s.handlers == nil {
+		catalog, err := s.tenantCoreCatalog(c.Request.Context())
+		if err != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Chưa thể xác minh model từ CLI"})
 			return
 		}
-		catalog := openai.NewOpenAIAPIHandler(s.handlers).Models()
 		providers := make(map[string]string, len(catalog))
+		voiceModels := make(map[string]bool)
 		for _, entry := range catalog {
 			modelID, _ := entry["id"].(string)
 			provider, _ := entry["owned_by"].(string)
 			if modelID != "" {
 				providers[modelID] = provider
+				voiceModels[modelID] = s.tenantCatalogVoiceAvailable(entry)
 			}
 		}
 		for i := range request.Models {
 			if kind := tenantcli.MuseKind(request.Models[i].UpstreamModel); kind != "" {
-				if request.Models[i].Kind != kind || len(s.tenantAPI.Store.MuseAccounts) == 0 {
+				if request.Models[i].Kind != kind || s.museDirect == nil {
 					c.JSON(400, gin.H{"error": "Kiểm tra loại model và cấu hình Muse HTTP"})
 					return
 				}
@@ -285,7 +384,7 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 				continue
 			}
 			if request.Models[i].UpstreamModel == museVideoModel {
-				if request.Models[i].Kind != "video" || configuredMuseVideoPlugin() == nil {
+				if request.Models[i].Kind != "video" || s.tenantMuseVideoPlugin() == nil {
 					c.JSON(http.StatusBadRequest, gin.H{"error": "Model Muse Web cần plugin Muse Video đã cấu hình."})
 					return
 				}
@@ -305,10 +404,20 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "Model này không hỗ trợ endpoint tạo ảnh hiện tại; hãy chọn model ảnh đã xác minh."})
 				return
 			}
+			if request.Models[i].Kind == "voice" && !voiceModels[request.Models[i].UpstreamModel] {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Model Voice này chưa có adapter tạo giọng nói TTS được xác minh cho API khách hàng."})
+				return
+			}
 			if request.Models[i].Kind == "video" {
 				model := tenantcli.Model{Kind: "video", Provider: provider, UpstreamModel: request.Models[i].UpstreamModel, PricingUnit: "request"}
-				if !s.tenantVideoAvailable(model) {
-					c.JSON(http.StatusBadRequest, gin.H{"error": "Model này chưa có route tạo video khả dụng. Với Veo, khai báo model trong tài khoản dịch vụ Vertex AI."})
+				if !s.tenantVideoAvailable(c.Request.Context(), model) {
+					message := "Model này chưa hỗ trợ tạo video bằng khóa khách hàng. Hãy chọn Grok Imagine Video, Muse Video hoặc Veo đã cấu hình Vertex AI."
+					if s.gatewayCore != nil {
+						message = "Chế độ Gateway tách riêng chỉ hỗ trợ tạo video qua plugin Muse Video đã cấu hình."
+					} else if isTenantVeoModel(model) && tenantcli.IsVertexVeoModel(model.UpstreamModel) {
+						message = "Veo cần tài khoản dịch vụ Vertex AI đã đăng ký model video này."
+					}
+					c.JSON(http.StatusBadRequest, gin.H{"error": message})
 					return
 				}
 				if isTenantVeoModel(model) {
@@ -394,11 +503,11 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 	// Catalog entries are discovery-only: admins must explicitly configure
 	// tenant kind, pool, price and enable status before granting access.
 	group.GET("/catalog", func(c *gin.Context) {
-		if s.handlers == nil {
+		all, err := s.tenantCoreCatalog(c.Request.Context())
+		if err != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Danh mục CLI chưa sẵn sàng"})
 			return
 		}
-		all := openai.NewOpenAIAPIHandler(s.handlers).Models()
 		items := make([]gin.H, 0, len(all))
 		seen := map[string]bool{}
 		for _, item := range all {
@@ -408,18 +517,28 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 			}
 			seen[id] = true
 			provider, _ := item["owned_by"].(string)
-			model := tenantcli.Model{Kind: "video", Provider: provider, UpstreamModel: id, PricingUnit: "request"}
+			video := tenantcli.Model{Kind: "video", Provider: provider, UpstreamModel: id, PricingUnit: "request"}
+			availableVideo := s.tenantVideoAvailable(c.Request.Context(), video)
+			if tenantcli.IsVertexVeoModel(id) && !availableVideo {
+				continue
+			}
+			if availableVideo && isTenantVeoModel(video) {
+				provider = "vertex"
+			}
 			items = append(items, gin.H{"id": id, "provider": provider, "image_generation": tenantImageEndpointSupportsModel(id),
-				"video_generation": s.tenantVideoAvailable(model)})
+				"video_generation":        availableVideo,
+				"tenant_video_generation": availableVideo,
+				"tenant_voice_generation": s.tenantCatalogVoiceAvailable(item)})
 		}
-		if len(s.tenantAPI.Store.MuseAccounts) > 0 {
+		if s.museDirect != nil && (len(s.tenantAPI.Store.MuseSnapshot()) > 0 || c.Query("include_muse") == "true") {
 			for _, id := range []string{"muse-http-chat", "muse-http-image", "muse-http-video", "muse-http-video-edit", "muse-http-video-extend"} {
 				kind := tenantcli.MuseKind(id)
-				items = append(items, gin.H{"id": id, "provider": tenantcli.MuseProvider, "image_generation": kind == "image", "video_generation": kind == "video"})
+				items = append(items, gin.H{"id": id, "provider": tenantcli.MuseProvider, "image_generation": kind == "image", "video_generation": kind == "video", "tenant_video_generation": kind == "video"})
 			}
 		}
-		if configuredMuseVideoPlugin() != nil {
-			items = append(items, gin.H{"id": museVideoModel, "provider": museVideoProvider, "video_generation": true})
+		if s.tenantMuseVideoPlugin() != nil {
+			items = append(items, gin.H{"id": museVideoModel, "provider": museVideoProvider,
+				"video_generation": true, "tenant_video_generation": true})
 		}
 		c.Header("Cache-Control", "no-store")
 		c.JSON(http.StatusOK, gin.H{"data": items, "note": "Chỉ danh mục có sẵn, chưa xác nhận khả năng tạo ảnh/video của từng model"})

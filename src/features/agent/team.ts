@@ -42,3 +42,36 @@ export function parseBackup(data: string, version: number): Team {
 
 export const tasksFor = (input: string, batch: boolean) =>
   (batch ? input.split(/\r?\n/) : [input]).map((s) => s.trim()).filter(Boolean);
+
+// Submit in order, then follow only the receipts in this wave. If submission is
+// interrupted, earlier receipts remain in the warehouse and are never resent.
+export async function runStudioBatch(
+  rows: string[],
+  parallel: boolean,
+  signal: AbortSignal,
+  submit: (row: string, index: number) => Promise<string>,
+  follow: (id: string) => Promise<void>,
+  cancel: (id: string) => Promise<void>
+) {
+  const width = parallel ? 3 : 1;
+  const pending = new Set<string>();
+  try {
+    for (let first = 0; first < rows.length; first += width) {
+      for (let i = first; i < Math.min(first + width, rows.length); i++) {
+        signal.throwIfAborted();
+        pending.add(await submit(rows[i], i));
+      }
+      signal.throwIfAborted();
+      const done = await Promise.allSettled(
+        Array.from(pending, async (id) => {
+          await follow(id);
+          pending.delete(id);
+        })
+      );
+      const failed = done.find((item) => item.status === 'rejected');
+      if (failed) throw failed.reason;
+    }
+  } finally {
+    if (signal.aborted) await Promise.allSettled(Array.from(pending, (id) => cancel(id)));
+  }
+}

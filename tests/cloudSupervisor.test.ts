@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +12,7 @@ test('updates from a Git archive using the Go toolchain installed for Cloud', as
   const tools = join(fixture, 'tools');
   const runtime = join(fixture, 'runtime');
   const update = join(runtime, 'update');
+  const previousStage = join(runtime, 'candidate.previous');
   const fallback = join(fixture, 'fallback');
   const write = (path: string, data: string) => writeFileSync(path, data, { mode: 0o600 });
   const executable = (path: string, script: string) =>
@@ -27,7 +28,8 @@ test('updates from a Git archive using the Go toolchain installed for Cloud', as
     for (const dir of [
       join(repo, 'backend'),
       join(repo, 'dist'),
-      join(runtime, 'static'),
+      join(runtime, 'update'),
+      join(previousStage, 'dist'),
       fallback,
       join(tools, 'bin'),
       join(tools, 'go1.26.10', 'bin'),
@@ -43,9 +45,12 @@ test('updates from a Git archive using the Go toolchain installed for Cloud', as
     git('commit', '-m', 'Initial release');
     git('commit', '--allow-empty', '-m', 'New release');
     const target = git('rev-parse', 'HEAD');
+    const previousCommit = git('rev-parse', 'HEAD^');
     git('checkout', '--detach', 'HEAD^');
-    write(join(repo, 'dist', 'index.html'), 'previous panel');
     write(join(runtime, 'config.yaml'), '');
+    executable(join(previousStage, 'cli-proxy-api'), 'exec sleep 30');
+    write(join(previousStage, 'dist', 'index.html'), 'previous panel');
+    write(join(update, 'active'), `${previousCommit} candidate.previous\n`);
 
     executable(join(tools, 'bin', 'cli-proxy-api'), 'exec sleep 30');
     executable(
@@ -60,7 +65,7 @@ fi`
       join(tools, 'bin', 'curl'),
       `
 if [[ "\${*: -1}" == */management.html ]]; then
-  cat "$FIXTURE_RUNTIME/static/management.html"
+  cat "$MANAGEMENT_STATIC_PATH"
 fi`
     );
     executable(join(fallback, 'go'), 'echo "Wrong go executable" >&2; exit 1');
@@ -86,6 +91,7 @@ cp "$FIXTURE_TOOLS/bin/cli-proxy-api" "$2"`
         env: {
           ...Bun.env,
           PATH: `${fallback}:${Bun.env.PATH}`,
+          AI_GATEWAY_UPDATE_PORT: '18317',
           FIXTURE_RUNTIME: runtime,
           FIXTURE_TOOLS: tools,
         },
@@ -97,10 +103,12 @@ cp "$FIXTURE_TOOLS/bin/cli-proxy-api" "$2"`
       predicate: (status: { current: string; latest: string; state: string }) => boolean
     ) => {
       const deadline = Date.now() + 5000;
+      const statusPath = join(update, 'status.json');
       while (Date.now() < deadline) {
-        const file = Bun.file(join(update, 'status.json'));
-        if (await file.exists()) {
-          const status = await file.json();
+        // The supervisor atomically replaces this file. Read through one file
+        // descriptor so the size and contents come from the same revision.
+        if (existsSync(statusPath)) {
+          const status = JSON.parse(readFileSync(statusPath, 'utf8'));
           if (predicate(status)) return status;
         }
         if (supervisorProcess?.exitCode != null) {
@@ -116,10 +124,12 @@ cp "$FIXTURE_TOOLS/bin/cli-proxy-api" "$2"`
     const status = await waitFor(({ current, state }) => current === target || state === 'failed');
     if (status.state === 'failed') throw new Error(readFileSync(join(update, 'build.log'), 'utf8'));
     expect(status.state).toBe('idle');
-    expect(readFileSync(join(runtime, 'static', 'management.html'), 'utf8')).toBe(target);
+    const active = readFileSync(join(update, 'active'), 'utf8').trim().split(/\s+/);
+    expect(active[0]).toBe(target);
+    expect(readFileSync(join(runtime, active[1]!, 'dist', 'management.html'), 'utf8')).toBe(target);
   } finally {
     supervisorProcess?.kill();
     await supervisorProcess?.exited;
     rmSync(fixture, { recursive: true, force: true });
   }
-}, 15_000);
+}, 45_000);

@@ -9,6 +9,7 @@ export type Account = {
   day: string;
   limit: number;
   paused: boolean;
+  running?: boolean;
 };
 export const museApi = {
   async list(signal: AbortSignal) {
@@ -22,3 +23,38 @@ export const museApi = {
     );
   },
 };
+
+// Never put file contents into React state, local storage or exception details.
+export async function importMuseFile(
+  origin: string,
+  key: string,
+  customerKeyID: string,
+  file: File,
+  signal: AbortSignal
+): Promise<number> {
+  const base = new URL(origin);
+  if (
+    base.origin !== window.location.origin ||
+    !['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname) ||
+    !/^[a-f0-9]{32}$/.test(customerKeyID) ||
+    !key ||
+    !file.size ||
+    file.size > 4 * 1024 * 1024
+  )
+    throw Error('local');
+  const result = await fetch(
+    base.origin + '/v8/management' + endpoint + '/import/' + customerKeyID,
+    {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      body: file,
+      signal,
+      cache: 'no-store',
+      redirect: 'error',
+      credentials: 'omit',
+      mode: 'same-origin',
+    }
+  );
+  if (!result.ok) throw Error(String(result.status));
+  return (await result.json()).imported;
+}

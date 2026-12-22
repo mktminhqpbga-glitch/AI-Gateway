@@ -16,7 +16,7 @@ func (a *API) standardChat(c *gin.Context, identity *Identity) {
 		return
 	}
 	var body map[string]json.RawMessage
-	if !boundedBodyJSON(c, &body, MaxTenantVideoChatJSONBytes) {
+	if !readChatJSON(c, &body) {
 		return
 	}
 	var modelID string
@@ -76,6 +76,7 @@ func (a *API) standardChat(c *gin.Context, identity *Identity) {
 	}
 	c.Set("tenant-job-id", job.ID)
 	c.Header("X-AI-Gateway-Job-Id", job.ID)
+	c.Header("X-Tenant-Job-Id", job.ID)
 	// OpenAI clients otherwise retry 5xx responses after a job may already have run.
 	c.Header("X-Should-Retry", "false")
 	a.Schedule()

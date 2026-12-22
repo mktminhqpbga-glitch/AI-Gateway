@@ -123,6 +123,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -173,6 +174,9 @@ type dynamicLibraryClient struct {
 }
 
 func defaultPluginLoader() pluginLoader {
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
+		return isolatedLibraryLoader{}
+	}
 	return dynamicLibraryLoader{}
 }
 

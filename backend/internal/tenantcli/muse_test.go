@@ -18,7 +18,7 @@ func museSetup(t *testing.T, m string) (*Store, *Identity, Model) {
 	if err := s.Grant(u.ID, m, true); err != nil {
 		t.Fatal(err)
 	}
-	s.MuseAccounts = []MuseAccount{{"one", i.Key.ID, 1, true}, {"two", i.Key.ID, 1, false}}
+	s.museAccounts = []MuseAccount{{"one", i.Key.ID, 1, true}, {"two", i.Key.ID, 1, false}}
 	return s, i, model
 }
 
@@ -111,7 +111,7 @@ func TestMuseSource(t *testing.T) {
 
 func TestMuseSingleFlight(t *testing.T) {
 	s, i, m := museSetup(t, "muse-http-chat")
-	s.MuseAccounts = []MuseAccount{{"one", i.Key.ID, 7, true}}
+	s.museAccounts = []MuseAccount{{"one", i.Key.ID, 7, true}}
 	for _, k := range []string{"unique-01", "unique-02"} {
 		if _, err := s.Submit(i, m.ID, m.Kind, "generate", k, []byte(`{"messages":[{"role":"user","content":"test"}]}`)); err != nil {
 			t.Fatal(err)
@@ -127,7 +127,7 @@ func TestMuseSingleFlight(t *testing.T) {
 
 func TestMusePolicy(t *testing.T) {
 	s, i, m := museSetup(t, "muse-http-chat")
-	s.MuseAccounts[1].Daily = 5
+	s.museAccounts[1].Daily = 5
 	if e := s.SetMusePolicy("one", MusePolicy{Paused: true}); e != nil {
 		t.Fatal(e)
 	}

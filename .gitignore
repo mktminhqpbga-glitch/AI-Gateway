@@ -50,3 +50,9 @@ backend/**/*.p12
 backend/**/*.key
 backend/cli-proxy-api
 backend/build/
+
+# Local Gateway runtime and private Muse sessions
+/runtime/
+**/tenant-platform/
+**/muse-accounts.json
+**/.muse-import-*

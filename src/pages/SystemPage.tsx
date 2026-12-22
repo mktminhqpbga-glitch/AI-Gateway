@@ -21,7 +21,7 @@ import {
   useThemeStore,
 } from '@/stores';
 import { apiClient, configApi, modelsApi, versionApi } from '@/services/api';
-import { isSourceCommit } from '@/services/api/version';
+import { isSourceCommit, panelNeedsReload } from '@/services/api/version';
 import { useApiKeysForModels } from '@/hooks/useApiKeysForModels';
 import { formatDateTimeValue } from '@/utils/format';
 import { classifyModels } from '@/utils/models';
@@ -320,6 +320,8 @@ export function SystemPage() {
         } else if (latest !== current) {
           const version = branch ? `${branch}-${latest.slice(0, 7)}` : latest.slice(0, 7);
           showNotification(t('system_info.version_update_available', { version }), 'info');
+        } else if (panelNeedsReload(appVersion, current)) {
+          showNotification(t('system_info.source_update_panel_outdated'), 'warning');
         } else {
           showNotification(
             t('system_info.source_update_up_to_date', {
@@ -359,7 +361,7 @@ export function SystemPage() {
     } finally {
       setCheckingVersion(false);
     }
-  }, [auth.serverVersion, showNotification, t]);
+  }, [appVersion, auth.serverVersion, showNotification, t]);
 
   useEffect(() => {
     fetchConfig().catch(() => {
@@ -431,7 +433,12 @@ export function SystemPage() {
                 </Button>
               </div>
               <div className={styles.tileValue}>{apiVersion}</div>
-              <SourceUpdateActions key={auth.apiBase} apiBase={auth.apiBase} />
+              <SourceUpdateActions
+                key={auth.apiBase}
+                apiBase={auth.apiBase}
+                appVersion={appVersion}
+                serverVersion={auth.serverVersion}
+              />
             </div>
 
             <div className={styles.infoTile}>

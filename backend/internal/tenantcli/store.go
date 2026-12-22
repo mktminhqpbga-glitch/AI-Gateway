@@ -7,8 +7,10 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -96,6 +98,7 @@ type Job struct {
 	Idempotency    string          `json:"idempotency"`
 	PayloadHash    string          `json:"hash"`
 	Input          json.RawMessage `json:"input"`
+	InputBlobBytes int64           `json:"input_blob_bytes,omitempty"`
 	Output         json.RawMessage `json:"output,omitempty"`
 	Error          string          `json:"error,omitempty"`
 	Snapshot       Model           `json:"snapshot"`
@@ -131,8 +134,21 @@ type Identity struct {
 	User User
 	Key  APIKey
 }
+
+func voiceAudioFormats(provider string) []string {
+	switch provider {
+	case "gemini", "google":
+		return []string{"wav"}
+	case "xai":
+		return []string{"mp3", "wav"}
+	default:
+		return nil
+	}
+}
+
 type Store struct {
-	MuseAccounts []MuseAccount
+	museMu       sync.RWMutex
+	museAccounts []MuseAccount
 	// ValidateJobInput can apply provider-specific policy before quota reservation.
 	// Set it before accepting requests.
 	ValidateJobInput func(Model, string, map[string]json.RawMessage) error
@@ -142,7 +158,7 @@ type Store struct {
 	mediaMu          sync.Mutex
 }
 
-var bucketNames = []string{"users", "keys", "models", "grants", "defaults", "prices", "jobs", "idempotency", "plugins", "files", "billing", "key_grants", "key_defaults", "request_logs", keySecretsBucket}
+var bucketNames = []string{"users", "keys", "models", "grants", "defaults", "prices", "jobs", "idempotency", "plugins", "files", "billing", "key_grants", "key_defaults", "request_logs", keySecretsBucket, chatInputsBucket}
 
 func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -380,7 +396,7 @@ func validModel(m Model) bool {
 	if !validSlug(m.ID) || !validSlug(m.PoolID) || m.Label == "" || m.Provider == "" || m.UpstreamModel == "" || m.MaxConcurrent < 1 || m.MaxConcurrent > 128 || m.PriceCredits < 0 || m.PriceCredits > 1000000000 || m.MaxUnits < 1 || m.MaxUnits > 1000000 {
 		return false
 	}
-	if m.Kind != "text" && m.Kind != "image" && m.Kind != "video" {
+	if m.Kind != "text" && m.Kind != "image" && m.Kind != "video" && m.Kind != "voice" {
 		return false
 	}
 	switch m.PricingUnit {
@@ -547,28 +563,35 @@ func (s *Store) Jobs(userID string) ([]Job, error) {
 	return out, nil
 }
 func (s *Store) GetJob(userID, jobID string) (Job, error) {
+	return s.getJob(userID, "", jobID)
+}
+
+func (s *Store) GetJobForKey(userID, keyID, jobID string) (Job, error) {
+	if userID == "" || keyID == "" {
+		return Job{}, ErrNotFound
+	}
+	return s.getJob(userID, keyID, jobID)
+}
+
+func (s *Store) getJob(userID, keyID, jobID string) (Job, error) {
 	var job Job
-	e := s.db.View(func(tx *bolt.Tx) error {
+	err := s.db.View(func(tx *bolt.Tx) error {
 		var err error
 		job, err = load[Job](tx, "jobs", []byte(jobID))
 		if err != nil {
 			return err
 		}
-		if userID != "" && userID != job.UserID {
+		if userID != "" && userID != job.UserID || keyID != "" && keyID != job.KeyID {
 			return ErrNotFound
+		}
+		// Customer task polling only needs status and output.
+		if keyID == "" && job.InputBlobBytes != 0 {
+			return loadChatInput(tx, &job)
 		}
 		return nil
 	})
-	return job, e
-}
-
-func (s *Store) GetJobForKey(userID, keyID, jobID string) (Job, error) {
-	job, err := s.GetJob(userID, jobID)
 	if err != nil {
 		return Job{}, err
-	}
-	if job.KeyID != keyID {
-		return Job{}, ErrNotFound
 	}
 	return job, nil
 }
@@ -611,17 +634,14 @@ func (s *Store) submitBound(identity *Identity, modelID, kind, action, requestKe
 	if employee != "" && !validSlug(employee) {
 		return Job{}, ErrInvalid
 	}
-	if len(requestKey) < 8 || len(requestKey) > 128 || len(input) == 0 || len(input) > MaxTenantVideoChatJSONBytes {
+	if len(requestKey) < 8 || len(requestKey) > 128 || len(input) == 0 {
 		return Job{}, ErrInvalid
 	}
-	if len(input) > maxTenantJSONBytes && (kind != "text" || action != "generate") {
-		return Job{}, ErrInvalid
-	}
-	var payload map[string]json.RawMessage
-	if json.Unmarshal(input, &payload) != nil || len(payload["prompt"]) == 0 && len(payload["messages"]) == 0 {
-		return Job{}, ErrInvalid
-	}
-	if len(input) > maxTenantJSONBytes && !hasBoundedInlineVideo(payload, len(input)) {
+	if kind == "text" {
+		if len(input) > maxChatRequestBytes {
+			return Job{}, errChatRequestTooLarge
+		}
+	} else if len(input) > defaultRequestBytes {
 		return Job{}, ErrInvalid
 	}
 	if err := validateStoredRequest(input); err != nil {
@@ -631,7 +651,7 @@ func (s *Store) submitBound(identity *Identity, modelID, kind, action, requestKe
 		if action != "generate" && action != "edit" {
 			return Job{}, ErrInvalid
 		}
-	} else if kind != "text" && kind != "video" || action != "generate" {
+	} else if kind != "text" && kind != "video" && kind != "voice" || action != "generate" {
 		return Job{}, ErrInvalid
 	}
 	payloadHash := hashed(modelID + "|" + kind + "|" + action + "|" + string(input))
@@ -667,6 +687,13 @@ func (s *Store) submitBound(identity *Identity, modelID, kind, action, requestKe
 		if !keyCanUse(tx, currentKey, modelID) {
 			return ErrForbidden
 		}
+		var payload map[string]json.RawMessage
+		if e = json.Unmarshal(input, &payload); e != nil {
+			return ErrInvalid
+		}
+		if len(payload["prompt"]) == 0 && len(payload["messages"]) == 0 && (kind != "voice" || len(payload["input"]) == 0 && len(payload["text"]) == 0) {
+			return ErrInvalid
+		}
 		var member Employee
 		if employee != "" {
 			member, input, e = employeePrompt(tx, currentKey.ID, employee, modelID, payload)
@@ -677,12 +704,81 @@ func (s *Store) submitBound(identity *Identity, modelID, kind, action, requestKe
 		if err := s.validateMuse(tx, m, currentKey.ID, action, payload); err != nil {
 			return err
 		}
+		if kind == "voice" {
+			var text string
+			for _, field := range []string{"input", "text", "prompt"} {
+				if raw := payload[field]; len(raw) > 0 {
+					if json.Unmarshal(raw, &text) != nil {
+						return ErrInvalid
+					}
+					if strings.TrimSpace(text) != "" {
+						break
+					}
+				}
+			}
+			if len([]rune(strings.TrimSpace(text))) == 0 || len([]rune(text)) > 60000 {
+				return ErrInvalid
+			}
+			if raw := payload["task"]; len(raw) > 0 {
+				var task string
+				if json.Unmarshal(raw, &task) != nil || task != "tts" {
+					return fmt.Errorf("%w: tạo nhạc AI chưa có nhà cung cấp được xác minh", ErrInvalid)
+				}
+			}
+			if raw := payload["response_format"]; len(raw) > 0 {
+				var format string
+				if json.Unmarshal(raw, &format) != nil {
+					return ErrInvalid
+				}
+				formats := voiceAudioFormats(m.Provider)
+				if !slices.Contains(formats, format) {
+					return fmt.Errorf("%w: định dạng Voice TTS được hỗ trợ: %s", ErrInvalid, strings.Join(formats, ", "))
+				}
+			}
+			canonical, err := json.Marshal(strings.TrimSpace(text))
+			if err != nil {
+				return ErrInvalid
+			}
+			payload["input"] = canonical
+			input, err = json.Marshal(payload)
+			if err != nil || len(input) > defaultRequestBytes {
+				return ErrInvalid
+			}
+		}
+		if kind == "text" {
+			hasFile, changed, err := prepareChatAttachments(payload, m.Provider)
+			if err != nil {
+				return err
+			}
+			if !hasFile && len(input) > defaultRequestBytes {
+				return errTextRequestTooLarge
+			}
+			if changed {
+				input, err = json.Marshal(payload)
+				if err != nil {
+					return err
+				}
+				if len(input) > maxChatRequestBytes {
+					return errChatRequestTooLarge
+				}
+			}
+		}
+		mediaSettings := settingsKind(m)
+		if mediaSettings != noMediaSettings {
+			if err := normalizeTenantMediaSettings(m, payload); err != nil {
+				return err
+			}
+			input, e = json.Marshal(payload)
+			if e != nil || len(input) > defaultRequestBytes {
+				return ErrInvalid
+			}
+		}
 		if s.ValidateJobInput != nil {
 			if err := s.ValidateJobInput(m, currentKey.ID, payload); err != nil {
 				return err
 			}
 		}
-		if kind == "video" || action == "edit" {
+		if kind == "video" || kind == "voice" || action == "edit" {
 			// Media references must be uploaded and scoped before reservation;
 			// provider URLs and inline data would bypass ownership and size checks.
 			for _, field := range []string{"images", "image", "image_url", "reference_images", "reference_image_urls", "input_reference", "mask", "videos", "files", "audios"} {
@@ -695,12 +791,14 @@ func (s *Store) submitBound(identity *Identity, modelID, kind, action, requestKe
 			}
 		}
 		if raw := payload["references"]; len(raw) > 0 && string(raw) != "[]" && string(raw) != "null" {
-			if kind == "text" || kind == "image" && action != "edit" {
+			if kind == "text" || kind == "voice" || kind == "image" && action != "edit" {
 				return ErrInvalid
 			}
 			var refs []string
 			limit := 20
-			if kind == "video" {
+			if mediaSettings == veoVideoSettings {
+				limit = 1
+			} else if kind == "video" {
 				limit = 7
 			}
 			if json.Unmarshal(raw, &refs) != nil || len(refs) == 0 || len(refs) > limit {
@@ -712,6 +810,9 @@ func (s *Store) submitBound(identity *Identity, modelID, kind, action, requestKe
 				if err != nil || item.UserID != currentUser.ID || item.KeyID != currentKey.ID ||
 					!strings.HasPrefix(item.MIME, "image/") {
 					return ErrInvalid
+				}
+				if mediaSettings == veoVideoSettings && item.MIME != "image/png" && item.MIME != "image/jpeg" {
+					return fmt.Errorf("%w: Veo chỉ hỗ trợ ảnh đầu vào PNG hoặc JPEG", ErrInvalid)
 				}
 				total += item.Size
 				if total > MaxMediaReferenceBytes {
@@ -734,7 +835,7 @@ func (s *Store) submitBound(identity *Identity, modelID, kind, action, requestKe
 				return e
 			}
 			if !j.ArchiveExpired {
-				retainedBytes += int64(len(v))
+				retainedBytes += int64(len(v)) + j.InputBlobBytes
 			}
 			if j.UserID != identity.User.ID || !strings.HasPrefix(j.CreatedAt, time.Now().UTC().Format("2006-01")) {
 				return nil
@@ -773,13 +874,22 @@ func (s *Store) submitBound(identity *Identity, modelID, kind, action, requestKe
 				return e
 			}
 		}
+		if kind == "text" && len(input) > defaultRequestBytes {
+			j.InputBlobBytes = int64(len(input))
+			j.Input = nil
+		}
 		transition(&j, "queued")
 		raw, err := json.Marshal(j)
 		if err != nil {
 			return err
 		}
-		if retainedBytes+int64(len(raw)) > TaskStorageLimit {
+		if retainedBytes+int64(len(raw))+j.InputBlobBytes > TaskStorageLimit {
 			return ErrStorageCapacity
+		}
+		if j.InputBlobBytes != 0 {
+			if err := tx.Bucket([]byte(chatInputsBucket)).Put([]byte(j.ID), input); err != nil {
+				return err
+			}
 		}
 		if e = save(tx, "jobs", []byte(j.ID), j); e != nil {
 			return e
@@ -840,10 +950,17 @@ func (s *Store) Claim() (*Job, error) {
 			return err
 		}
 		sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].createdAt < candidates[j].createdAt })
+		// A stalled key can have many queued jobs. Inspect its account pool once
+		// per transaction, but always check pinned recovery sessions separately.
+		stalled := make(map[string]bool)
 		for _, candidate := range candidates {
 			var j Job
 			if err := json.Unmarshal(candidate.raw, &j); err != nil {
 				return err
+			}
+			freshMuse := j.Snapshot.Provider == MuseProvider && j.Status == "queued"
+			if freshMuse && stalled[j.KeyID] {
+				continue
 			}
 			u, e := load[User](tx, "users", []byte(j.UserID))
 			if e != nil || u.Status != "active" {
@@ -868,6 +985,9 @@ func (s *Store) Claim() (*Job, error) {
 				return err
 			}
 			if !ok {
+				if freshMuse {
+					stalled[j.KeyID] = true
+				}
 				continue
 			}
 			j.Status = "running"
@@ -876,12 +996,26 @@ func (s *Store) Claim() (*Job, error) {
 			if e = save(tx, "jobs", []byte(j.ID), j); e != nil {
 				return e
 			}
+			if j.InputBlobBytes != 0 {
+				if err := loadChatInput(tx, &j); err != nil {
+					return err
+				}
+			}
 			result = &j
 			return nil
 		}
 		return nil
 	})
 	return result, e
+}
+
+func loadChatInput(tx *bolt.Tx, job *Job) error {
+	raw := tx.Bucket([]byte(chatInputsBucket)).Get([]byte(job.ID))
+	if int64(len(raw)) != job.InputBlobBytes {
+		return errors.New("tenant chat input is missing or incomplete")
+	}
+	job.Input = append(json.RawMessage(nil), raw...)
+	return nil
 }
 
 // SaveVideoReceipt commits the upstream ID and selected credential before the

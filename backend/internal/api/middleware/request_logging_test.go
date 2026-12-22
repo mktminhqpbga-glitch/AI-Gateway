@@ -922,41 +922,24 @@ func TestCaptureRequestInfoBoundsZstdExpansionWithoutAConfiguredLimit(t *testing
 	}
 }
 
-// The classic bomb (one segment frame that declares its whole content as its window, 49 KB for 512 MiB) is not decoded at all: its
-// window is past the bound, so the raw bytes are logged and nothing large is allocated.
-func TestCaptureRequestInfoDoesNotDecodeASingleSegmentBomb(t *testing.T) {
+// A frame with a window above the bound is logged raw and remains available to
+// the handler. Use a stable fixture because encoders can change frame layouts.
+func TestCaptureRequestInfoRefusesOversizedZstdWindow(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	encoder, errNewWriter := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedBestCompression))
-	if errNewWriter != nil {
-		t.Fatal(errNewWriter)
-	}
-	bomb := encoder.EncodeAll(make([]byte, 64<<20), nil)
-	if int64(len(bomb)) > maxErrorOnlyCapturedRequestBodyBytes {
-		t.Fatalf("the probe body is %d bytes", len(bomb))
-	}
-	var before, after runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&before)
-	captured, restored := captureOf(t, bomb, 0)
-	runtime.ReadMemStats(&after)
-	if !bytes.Equal(captured, bomb) || !bytes.Equal(restored, bomb) {
-		t.Fatalf("the raw bytes must be logged and restored, captured %d restored %d", len(captured), len(restored))
-	}
-	if grown := after.TotalAlloc - before.TotalAlloc; grown > 16<<20 {
-		t.Fatalf("decoding a window-bomb allocated %d MiB", grown>>20)
-	}
-}
-
-// A frame that declares a window past the bound is not decoded: the raw bytes are logged and nothing large is allocated.
-func TestDecodeCapturedZstdRefusesAnOversizedWindow(t *testing.T) {
-	// `printf '{"model":"gpt-5"}' | zstd --long=24`-style frame declaring a 16 MiB window.
 	raw, errDecode := hex.DecodeString("28b52ffd0470b900007b226d6f64656c223a226770742d362e312d736f6c227d2a82afeb")
 	if errDecode != nil {
 		t.Fatal(errDecode)
 	}
-	got := decodeCapturedRequestBodyForLogWithLimit(raw, "zstd", 1<<20)
-	if !bytes.Equal(got, raw) {
-		t.Fatalf("an oversized window must leave the raw bytes, got %q", got)
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	captured, restored := captureOf(t, raw, 0)
+	runtime.ReadMemStats(&after)
+	if !bytes.Equal(captured, raw) || !bytes.Equal(restored, raw) {
+		t.Fatalf("the raw bytes must be logged and restored, captured %d restored %d", len(captured), len(restored))
+	}
+	if grown := after.TotalAlloc - before.TotalAlloc; grown > 16<<20 {
+		t.Fatalf("capturing a request with an oversized window allocated %d MiB", grown>>20)
 	}
 }
 

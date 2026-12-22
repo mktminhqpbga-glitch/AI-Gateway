@@ -27,8 +27,26 @@ paths:
         '404': {description: Model missing or not granted}
   /v1/chat/completions:
     post:
-      summary: OpenAI Chat Completions for permitted tenant text models
-      description: Tenant requests use the native metered queue. With stream enabled, the completed response is delivered as OpenAI SSE chunks after settlement. Accepted jobs return X-AI-Gateway-Job-Id and X-Should-Retry set to false.
+      summary: Analyze text and attachments with a granted tenant model
+      description: |
+        Choose the model in each request. Put the prompt and all attachments in
+        the user message's content array, in the order the model should read them.
+        The response is an OpenAI-compatible chat completion.
+
+        Use image_url.url for inline images, file.file_data for inline
+        documents, and video_url.url for an inline video on a compatible
+        Gemini model. Inline media uses a base64 data URL with its MIME type.
+        PDF support depends on the model. UTF-8 TXT and Markdown files named
+        with the appropriate extension are passed as text.
+
+        For video analysis with sound, send the original video with its audio
+        track. With a GPT model that supports images, send multiple frames as
+        separate image_url parts. Frames carry no audio.
+
+        The total JSON request limit is 20 MB for inline attachments, including
+        base64 overhead, and 1 MB for text-only requests. The server or provider
+        may apply a lower limit.
+        Jobs use the metered queue; stream responses are returned as OpenAI SSE after settlement. X-AI-Gateway-Job-Id identifies the job and X-Should-Retry is false.
       security: [{tenantKey: []}]
       parameters:
         - {name: Idempotency-Key, in: header, schema: {type: string, minLength: 8, maxLength: 128}}
@@ -41,6 +59,7 @@ paths:
         '429': {description: Request rate or quota exceeded}
         '502': {description: Upstream task failed or requires reconciliation}
         '504': {description: Gateway stopped waiting for the task. Its ID is in X-AI-Gateway-Job-Id.}
+        '413': {description: Request exceeds the size limit}
   /v1/images/generations:
     post:
       summary: Existing legacy endpoint; tenant keys currently fail closed
@@ -55,9 +74,17 @@ paths:
       security: [{tenantKey: []}]
       responses:
         '501': {description: Tenant video compatibility not yet verified}
+  /v1/audio/speech:
+    post:
+      summary: Legacy speech route (tenant keys use /v1/tenant/.../voice/generate)
+      description: The legacy speech/TTS API remains available to existing CLI credentials. Tenant agw_ keys return 501 on this route to prevent bypassing per-key quotas and billing.
+      security: [{tenantKey: []}]
+      responses:
+        '501': {description: Use tenant-scoped voice generation}
   /v1/tenant/models:
     get:
       summary: List models available to a tenant
+      description: Models with verified media inputs include Toonflow modelInfo. GPT Image lists sizes, ratios and quality. Grok Video lists duration, resolution and ratio combinations. Muse Web lists prompt preferences, so its delivered video can differ from the requested settings.
       security: [{tenantKey: []}]
       responses:
         '200': {description: Filtered models}
@@ -65,11 +92,11 @@ paths:
   /v1/tenant/models/{model}/{kind}/{action}:
     post:
       summary: Submit tenant model job
-      description: Video generation is available on supported xAI, Muse and Vertex AI Veo routes. A Veo job accepts one PNG or JPEG reference as its opening frame. Unsupported media models return 501 before submission.
+      description: Text and image generation are available. Verified image and video adapters accept uploaded reference IDs. Voice models use configured Gemini Developer API or xAI routes. Gemini TTS accepts {"input":"Xin chào","voice":"Kore","response_format":"wav","task":"tts"}. xAI accepts {"input":"Xin chào","voice":"eve","response_format":"mp3","task":"tts"}. Poll the job ID and download audio from its returned media_id. Unsupported media models return 501 before submission. Supported xAI, Muse and Vertex AI Veo video routes are available. Veo accepts one PNG/JPEG reference as its opening frame.
       security: [{tenantKey: []}]
       parameters:
         - {name: model, in: path, required: true, schema: {type: string}}
-        - {name: kind, in: path, required: true, schema: {type: string, enum: [text, image, video]}}
+        - {name: kind, in: path, required: true, schema: {type: string, enum: [text, image, video, voice]}}
         - {name: action, in: path, required: true, schema: {type: string, enum: [generate, edit]}}
         - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 8, maxLength: 128}}
       requestBody:
@@ -82,9 +109,20 @@ paths:
                 prompt: {type: string}
                 messages: {type: array, items: {type: object}}
                 references: {type: array, items: {type: string, description: ID returned by POST /v1/tenant/media}}
+                aspect_ratio: {type: string, examples: ['16:9', '9:16', '3:2']}
+                size: {type: string, description: Image dimensions or a supported resolution label, examples: ['1536x1024', '2K']}
+                quality: {type: string, description: GPT Image quality low, medium or high. For supported video models, an alias for resolution.}
+                resolution: {type: string, description: Model-specific resolution, examples: ['1K', '2K', '720p']}
+                seconds:
+                  description: Video duration in seconds. A whole number or its string representation is accepted.
+                  oneOf: [{type: integer}, {type: string}]
+                duration:
+                  description: Alias for seconds on supported video models. Both fields must agree if supplied together.
+                  oneOf: [{type: integer}, {type: string}]
                 muse_conversation: {type: string, enum: [new, existing], description: Muse Video only. Existing uses the private conversation configured for the calling key.}
       responses:
         '202': {description: Queued job ID}
+        '400': {description: Invalid or conflicting media settings}
         '403': {description: Model denied}
         '409': {description: Duplicate request conflict}
         '429': {description: Quota exceeded}

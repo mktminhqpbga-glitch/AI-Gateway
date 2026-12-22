@@ -21,14 +21,17 @@ type Executor func(context.Context, Job) (json.RawMessage, int64, string, error)
 var ErrTerminalUpstreamFailure = errors.New("upstream job failed")
 
 type API struct {
-	Store        *Store
-	Executor     Executor
-	MediaEnabled func(Model, string) bool
-	mu           sync.Mutex
-	workers      map[string]struct{}
-	rate         map[string][]time.Time
-	stopOnce     sync.Once
-	stopCh       chan struct{}
+	Store                  *Store
+	Executor               Executor
+	MediaEnabled           func(Model, string) bool
+	VoiceAvailable         func() bool
+	VideoReferencesEnabled func(Model) bool
+	mu                     sync.Mutex
+	workers                map[string]struct{}
+	schedulingPaused       bool
+	rate                   map[string][]time.Time
+	stopOnce               sync.Once
+	stopCh                 chan struct{}
 }
 
 func NewAPI(store *Store, exec Executor) *API {
@@ -43,6 +46,9 @@ func sendError(c *gin.Context, err error) {
 		message = err.Error()
 	case errors.Is(err, ErrForbidden):
 		code = http.StatusForbidden
+		message = err.Error()
+	case errors.Is(err, errChatRequestTooLarge), errors.Is(err, errTextRequestTooLarge):
+		code = http.StatusRequestEntityTooLarge
 		message = err.Error()
 	case errors.Is(err, ErrInvalid):
 		code = http.StatusBadRequest
@@ -64,13 +70,12 @@ func sendError(c *gin.Context, err error) {
 	c.AbortWithStatusJSON(code, gin.H{"error": gin.H{"message": message}})
 }
 
-const maxTenantJSONBytes = 1_000_000
-const MaxTenantVideoChatJSONBytes = 20_000_000
+const maxTenantJSONBytes = defaultRequestBytes
+const MaxTenantVideoChatJSONBytes = maxChatRequestBytes
 
 func bodyJSON(c *gin.Context, target any) bool {
-	return boundedBodyJSON(c, target, maxTenantJSONBytes)
+	return boundedBodyJSON(c, target, defaultRequestBytes)
 }
-
 func boundedBodyJSON(c *gin.Context, target any, limit int64) bool {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	if c.Request.ContentLength > limit {
@@ -340,11 +345,13 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 		c.JSON(http.StatusOK, gin.H{"data": items, "total": total, "limit": limit, "offset": offset})
 	})
 	g.GET("/capabilities", func(c *gin.Context) {
+		voiceReady := a.VoiceAvailable != nil && a.VoiceAvailable()
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{
 			"text_generate": true, "image_generate": true,
 			"image_edit": a.MediaEnabled != nil, "video_generate": a.MediaEnabled != nil,
+			"voice_generate":   voiceReady,
 			"reference_upload": a.MediaEnabled != nil, "audio_input": false, "document_input": false,
-			"note": "Video HTTP hỗ trợ model xAI; chỉnh ảnh dùng model được CLI xác minh. Media lưu riêng và có quyền theo API Key.",
+			"note": "Voice dùng model Gemini API TTS hoặc xAI TTS đã cấu hình. Media lưu riêng theo API Key.",
 		}})
 	})
 	g.DELETE("/users/:user", func(c *gin.Context) {
@@ -361,11 +368,18 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 		if !bodyJSON(c, &b) {
 			return
 		}
-		if e := a.Store.SetUserQuota(c.Param("user"), b.MonthlyLimit); e != nil {
+		if e := a.Store.SetUserQuota(c.Param("user"), b.MonthlyLimit, false); e != nil {
 			sendError(c, e)
 			return
 		}
 		c.JSON(200, gin.H{"ok": true})
+	})
+	g.POST("/users/:user/quota/unlimited", func(c *gin.Context) {
+		if err := a.Store.SetUserQuota(c.Param("user"), 0, true); err != nil {
+			sendError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
 	g.GET("/users", func(c *gin.Context) {
 		items, e := a.Store.Users()
@@ -550,6 +564,15 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 		}
 		if model.PoolID == "" {
 			model.PoolID = model.Provider
+		}
+		if model.Enabled && (model.Kind == "video" || model.Kind == "voice") &&
+			(a.MediaEnabled == nil || !a.MediaEnabled(model, "generate")) {
+			message := "model Voice chưa có adapter TTS và nguồn cung cấp được xác minh"
+			if model.Kind == "video" {
+				message = "model video chưa hỗ trợ tạo video bằng khóa khách hàng trong chế độ Gateway đang chạy"
+			}
+			sendError(c, fmt.Errorf("%w: %s", ErrInvalid, message))
+			return
 		}
 		if e := a.Store.UpsertModel(model); e != nil {
 			sendError(c, e)
@@ -767,6 +790,10 @@ func (a *API) AdminRoutes(g *gin.RouterGroup) {
 		c.JSON(200, gin.H{"users": len(users), "keys": len(keys), "models": len(models), "queued": queued, "running": running, "mode": "native-cli"})
 	})
 }
+func (a *API) videoReferencesEnabled(model Model) bool {
+	return model.Kind == "video" && (a.VideoReferencesEnabled == nil || a.VideoReferencesEnabled(model))
+}
+
 func (a *API) ClientRoutes(g *gin.RouterGroup) {
 	g.Use(a.clientAudit(), a.clientAuth())
 	a.teamRoutes(g)
@@ -818,9 +845,13 @@ func (a *API) ClientRoutes(g *gin.RouterGroup) {
 			}
 			mediaReady := a.MediaEnabled != nil && a.MediaEnabled(m, "generate")
 			editReady := a.MediaEnabled != nil && a.MediaEnabled(m, "edit")
-			data = append(data, gin.H{"model": m.ID, "type": m.Kind,
+			entry := gin.H{"model": m.ID, "type": m.Kind,
 				"generate": m.Kind == "text" || m.Kind == "image" || mediaReady,
-				"edit":     editReady, "references": editReady || mediaReady && m.Kind == "video"})
+				"edit":     editReady, "references": editReady || mediaReady && a.videoReferencesEnabled(m)}
+			if m.Kind == "voice" && mediaReady {
+				entry["audio_formats"] = voiceAudioFormats(m.Provider)
+			}
+			data = append(data, entry)
 		}
 		c.JSON(http.StatusOK, gin.H{"data": data})
 	})
@@ -853,13 +884,20 @@ func (a *API) ClientRoutes(g *gin.RouterGroup) {
 				}
 			}
 			mediaReady := a.MediaEnabled != nil && a.MediaEnabled(m, "generate")
-			editReady := a.MediaEnabled != nil && a.MediaEnabled(m, "edit")
-			row := gin.H{"id": m.ID, "object": "model", "type": m.Kind, "provider": m.Provider, "price_credits": m.PriceCredits, "pricing_unit": m.PricingUnit, "default": isDefault,
-				"tenant_generation_available": m.Kind == "text" || m.Kind == "image" || mediaReady, "reference_upload_available": editReady || mediaReady && m.Kind == "video"}
-			if m.Provider == MuseProvider {
-				row["muse_operation"] = m.UpstreamModel
+			generationAvailable := m.Kind == "text" || m.Kind == "image" || mediaReady
+			if c.Query("available") == "true" && !generationAvailable {
+				continue
 			}
-			data = append(data, row)
+			editReady := a.MediaEnabled != nil && a.MediaEnabled(m, "edit")
+			entry := gin.H{"id": m.ID, "object": "model", "type": m.Kind, "provider": m.Provider, "price_credits": m.PriceCredits, "pricing_unit": m.PricingUnit, "default": isDefault,
+				"tenant_generation_available": generationAvailable, "reference_upload_available": editReady || mediaReady && a.videoReferencesEnabled(m)}
+			if config := tenantMediaModelInfo(m); generationAvailable && config != nil {
+				entry["modelInfo"] = config
+			}
+			if m.Provider == MuseProvider {
+				entry["muse_operation"] = m.UpstreamModel
+			}
+			data = append(data, entry)
 		}
 		c.JSON(200, gin.H{"object": "list", "data": data})
 	})
@@ -933,7 +971,7 @@ func (a *API) submit(c *gin.Context, modelID, kind, action string) {
 	if !a.rateLimit(c) {
 		return
 	}
-	if kind == "video" || action == "edit" {
+	if kind == "video" || kind == "voice" || action == "edit" {
 		models, err := a.Store.Models()
 		if err != nil {
 			sendError(c, err)
@@ -944,7 +982,7 @@ func (a *API) submit(c *gin.Context, modelID, kind, action string) {
 				continue
 			}
 			if a.MediaEnabled == nil || !a.MediaEnabled(m, action) {
-				c.AbortWithStatusJSON(http.StatusNotImplemented, gin.H{"error": gin.H{"code": "upstream_adapter_not_verified", "message": "Model chưa có adapter media HTTP đã xác minh."}})
+				c.AbortWithStatusJSON(http.StatusNotImplemented, gin.H{"error": gin.H{"code": "upstream_adapter_not_verified", "message": "Model chưa hỗ trợ tác vụ này trong danh mục của khóa khách hàng. Yêu cầu chưa được gửi tới nhà cung cấp."}})
 				return
 			}
 			break
@@ -954,12 +992,14 @@ func (a *API) submit(c *gin.Context, modelID, kind, action string) {
 		sendError(c, e)
 		return
 	}
-	limit := int64(maxTenantJSONBytes)
-	if kind == "text" && action == "generate" {
-		limit = MaxTenantVideoChatJSONBytes
-	}
 	var body map[string]json.RawMessage
-	if !boundedBodyJSON(c, &body, limit) {
+	var bodyOK bool
+	if kind == "text" {
+		bodyOK = readChatJSON(c, &body)
+	} else {
+		bodyOK = bodyJSON(c, &body)
+	}
+	if !bodyOK {
 		return
 	}
 	payload, e := json.Marshal(body)
@@ -1012,6 +1052,24 @@ type Result struct {
 	UpstreamJobID string
 }
 
+// PauseSchedulingIfIdle prevents new claims while the core is replaced.
+func (a *API) PauseSchedulingIfIdle() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.schedulingPaused || len(a.workers) > 0 {
+		return false
+	}
+	a.schedulingPaused = true
+	return true
+}
+
+func (a *API) ResumeScheduling() {
+	a.mu.Lock()
+	a.schedulingPaused = false
+	a.mu.Unlock()
+	a.Schedule()
+}
+
 const tenantExecutionTimeout = 10 * time.Minute
 
 func (a *API) Schedule() {
@@ -1024,11 +1082,16 @@ func (a *API) Schedule() {
 			return
 		default:
 		}
-		job, e := a.Store.Claim()
-		if e != nil || job == nil {
+		a.mu.Lock()
+		if a.schedulingPaused {
+			a.mu.Unlock()
 			return
 		}
-		a.mu.Lock()
+		job, e := a.Store.Claim()
+		if e != nil || job == nil {
+			a.mu.Unlock()
+			return
+		}
 		a.workers[job.ID] = struct{}{}
 		a.mu.Unlock()
 		go func(j Job) {

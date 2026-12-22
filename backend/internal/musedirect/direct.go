@@ -14,7 +14,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/tenantcli"
@@ -32,6 +34,10 @@ type account struct {
 	Disabled bool   `json:"disabled"`
 }
 type Client struct {
+	mu       sync.RWMutex
+	path     string
+	original []byte
+	rows     []account
 	bun      string
 	accounts map[string]account
 }
@@ -57,45 +63,87 @@ var invalidConfig = errors.New("cấu hình Muse HTTP không hợp lệ")
 var accountID = regexp.MustCompile("^[a-z][a-z0-9-]{1,63}$")
 var keyID = regexp.MustCompile("^[0-9a-f]{32}$")
 
+const MaxAccounts = 256
+const MaxBytes = 4 << 20
+
+func readAccounts(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > MaxBytes {
+		return nil, invalidConfig
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return nil, invalidConfig
+	}
+	return data, nil
+}
 func Load(path string, store *tenantcli.Store) (*Client, error) {
 	if path == "" {
 		return nil, nil
 	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 1<<20 {
+	raw, err := readAccounts(path)
+	if err != nil {
+		return nil, err
+	}
+	var rows []account
+	if raw != nil && json.Unmarshal(raw, &rows) != nil {
 		return nil, invalidConfig
 	}
-	raw, err := os.ReadFile(path)
-	var accounts []account
-	if err != nil || json.Unmarshal(raw, &accounts) != nil || len(accounts) > 64 {
-		return nil, invalidConfig
+	c := &Client{path: path, original: raw, rows: rows}
+	if len(rows) > 0 {
+		bun, err := exec.LookPath("bun")
+		if err != nil || !filepath.IsAbs(bun) {
+			return nil, errors.New("thiếu Bun trong PATH")
+		}
+		c.bun = bun
 	}
-	bun, err := exec.LookPath("bun")
-	if err != nil || !filepath.IsAbs(bun) {
-		return nil, errors.New("thiếu Bun trong PATH")
+	accounts, public, err := validateAccounts(rows)
+	if err != nil {
+		return nil, err
 	}
-	c := &Client{bun: bun, accounts: map[string]account{}}
+	c.accounts = accounts
+	store.ReplaceMuseAccounts(public)
+	return c, nil
+}
+
+func validateAccounts(rows []account) (map[string]account, []tenantcli.MuseAccount, error) {
+	if len(rows) > MaxAccounts {
+		return nil, nil, invalidConfig
+	}
+	byID := map[string]account{}
 	var public []tenantcli.MuseAccount
-	cookies := map[string]bool{}
-	for _, a := range accounts {
+	cookies, ids := map[string]bool{}, map[string]bool{}
+	for i, a := range rows {
+		bad := fmt.Errorf("%w (dòng %d)", invalidConfig, i+1)
+		if !accountID.MatchString(a.ID) || ids[a.ID] {
+			return nil, nil, bad
+		}
+		ids[a.ID] = true
 		if a.Disabled {
 			continue
 		}
-		if !accountID.MatchString(a.ID) || !keyID.MatchString(a.KeyID) || a.Daily < 1 || a.Daily > 1000000 || a.Cookie == "" || strings.ContainsAny(a.Cookie, "\r\n") || cookies[a.Cookie] || c.accounts[a.ID].ID != "" {
-			return nil, invalidConfig
+		a.Cookie = strings.TrimSpace(a.Cookie)
+		if !keyID.MatchString(a.KeyID) || a.Daily < 1 || a.Daily > 1000000 || !strings.Contains(a.Cookie, "=") || strings.ContainsAny(a.Cookie, "\r\n\x00") || cookies[a.Cookie] {
+			return nil, nil, bad
 		}
 		if a.Proxy != "" {
 			u, err := url.Parse(a.Proxy)
-			if err != nil || u.Scheme != "http" || u.Hostname() == "" || u.Port() == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-				return nil, invalidConfig
+			if err != nil || u.Scheme != "http" || u.Hostname() == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+				return nil, nil, bad
+			}
+			port, err := strconv.Atoi(u.Port())
+			if err != nil || port < 1 || port > 65535 {
+				return nil, nil, bad
 			}
 		}
 		cookies[a.Cookie] = true
-		c.accounts[a.ID] = a
+		byID[a.ID] = a
 		public = append(public, tenantcli.MuseAccount{ID: a.ID, KeyID: a.KeyID, Daily: a.Daily, ProxyEnabled: a.Proxy != ""})
 	}
-	store.MuseAccounts = public
-	return c, nil
+	return byID, public, nil
 }
 
 func (c *Client) invoke(ctx context.Context, dir string, req request) (result, error) {
@@ -179,7 +227,9 @@ func (c *Client) Execute(ctx context.Context, s *tenantcli.Store, j tenantcli.Jo
 	if c == nil || id == "" {
 		return nil, 0, id, unknown
 	}
+	c.mu.RLock()
 	a, ok := c.accounts[j.UpstreamAuthID]
+	c.mu.RUnlock()
 	if !ok || j.KeyID != a.KeyID {
 		return nil, 0, id, unknown
 	}

@@ -19,17 +19,39 @@ type BillingEvent struct {
 	RecordedAt string `json:"recorded_at"`
 }
 
-func (s *Store) SetUserQuota(userID string, monthly int64) error {
+func (s *Store) SetUserQuota(userID string, monthly int64, includeActiveKeys bool) error {
 	if monthly < 0 {
 		return ErrInvalid
 	}
 	return s.db.Update(func(tx *bolt.Tx) error {
-		u, e := load[User](tx, "users", []byte(userID))
-		if e != nil {
-			return e
+		user, err := load[User](tx, "users", []byte(userID))
+		if err != nil {
+			return err
 		}
-		u.MonthlyLimit = monthly
-		return save(tx, "users", []byte(userID), u)
+		if includeActiveKeys && user.Status == "deleted" {
+			return ErrConflict
+		}
+		user.MonthlyLimit = monthly
+		if err := save(tx, "users", []byte(userID), user); err != nil {
+			return err
+		}
+		if !includeActiveKeys {
+			return nil
+		}
+		keys, err := list[APIKey](tx, "keys")
+		if err != nil {
+			return err
+		}
+		for _, apiKey := range keys {
+			if apiKey.UserID != userID || apiKey.Status != "active" || apiKey.MonthlyLimit == monthly {
+				continue
+			}
+			apiKey.MonthlyLimit = monthly
+			if err := save(tx, "keys", []byte(apiKey.ID), apiKey); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 func (s *Store) SetKeyQuota(keyID string, monthly int64) error {

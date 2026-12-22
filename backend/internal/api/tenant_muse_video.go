@@ -10,19 +10,23 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/MoeForge/moego/json"
+	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/tenantcli"
 )
 
 const museVideoModel = "muse-web-video"
 const museVideoProvider = "muse-web"
+const museVideoLocalURL = "http://127.0.0.1:8765"
 
 var museVideoJobID = regexp.MustCompile(`^[a-f0-9]{32}$`)
+var museVideoLocalToken = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 var museThreadID = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
@@ -32,9 +36,29 @@ type museVideoPlugin struct {
 	http  *http.Client
 }
 
-func configuredMuseVideoPlugin() *museVideoPlugin {
+func (s *Server) configuredMuseVideoPlugin() *museVideoPlugin {
 	address := strings.TrimSpace(os.Getenv("MUSE_VIDEO_PLUGIN_URL"))
 	token := os.Getenv("MUSE_VIDEO_PLUGIN_TOKEN")
+	if address == "" && token == "" && s.configFilePath != "" {
+		state := s.museWorkerStateDir()
+		path := filepath.Join(state, "plugin.token")
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 65 {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		token = strings.TrimSpace(string(raw))
+		if !museVideoLocalToken.MatchString(token) {
+			return nil
+		}
+		address = museVideoLocalURL
+		if port := museWorkerPort(state); port != "" {
+			address = "http://127.0.0.1:" + port
+		}
+	}
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" ||
 		u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || len(token) < 24 {
@@ -291,6 +315,12 @@ func executeTenantMuseVideo(ctx context.Context, p *museVideoPlugin, store *tena
 			return out, 1, id, marshalErr
 		case "failed":
 			return nil, 0, id, fmt.Errorf("%w: Muse composer could not submit the video request", tenantcli.ErrTerminalUpstreamFailure)
+		case "needs_login":
+			return nil, 0, id, fmt.Errorf("%w: sign in to Muse again in the management panel", tenantcli.ErrTerminalUpstreamFailure)
+		case "proxy_failed":
+			return nil, 0, id, fmt.Errorf("%w: Muse could not connect through the configured browser proxy", tenantcli.ErrTerminalUpstreamFailure)
+		case "session_unverified":
+			return nil, 0, id, fmt.Errorf("%w: Muse could not verify the browser session or workspace", tenantcli.ErrTerminalUpstreamFailure)
 		case "queued", "preparing", "submitting":
 		default:
 			return nil, 0, id, errors.New("Muse Video result is unknown; check the browser session before retrying")
@@ -322,4 +352,73 @@ func (p *museVideoPlugin) download(ctx context.Context, store *tenantcli.Store, 
 		return tenantcli.Media{}, errors.New("Muse Video plugin did not return an MP4")
 	}
 	return store.PutMedia(job.UserID, job.KeyID, job.ID, video, tenantcli.MaxMediaFileSize)
+}
+
+// museVideoLogin only opens a window on the machine running the local worker.
+func (s *Server) museVideoLogin(c *gin.Context) {
+	if !requestIsLoopback(c.Request) {
+		c.JSON(http.StatusForbidden, gin.H{"state": "local_only"})
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	wantsLogin := c.Request.Method == http.MethodPost
+	starting, failed := s.museWorker.progress(wantsLogin)
+	if starting {
+		c.JSON(http.StatusAccepted, museLoginStatus{State: "worker_starting"})
+		return
+	}
+	plugin := s.configuredMuseVideoPlugin()
+	if status, code, ok := requestMuseLogin(c.Request.Context(), plugin, c.Request.Method); ok {
+		c.JSON(code, status)
+		return
+	}
+	launcher := s.museWorkerLauncher()
+	canStartWorker := launcher != "" && museWorkerHasDesktop()
+	if wantsLogin && canStartWorker {
+		s.startMuseWorker(launcher, true)
+		c.JSON(http.StatusAccepted, museLoginStatus{State: "worker_starting"})
+		return
+	}
+	state := "unconfigured"
+	if plugin != nil {
+		state = "unavailable"
+	}
+	if failed {
+		state = "worker_start_failed"
+	}
+	if wantsLogin {
+		c.JSON(http.StatusServiceUnavailable, museLoginStatus{State: state})
+		return
+	}
+	c.JSON(http.StatusOK, museLoginStatus{State: state, CanStartWorker: canStartWorker, SetupConfigPath: s.configFilePath})
+}
+
+type museLoginStatus struct {
+	State            string `json:"state"`
+	DesktopAvailable *bool  `json:"desktop_available,omitempty"`
+	CanStartWorker   bool   `json:"can_start_worker,omitempty"`
+	SetupConfigPath  string `json:"setup_config_path,omitempty"`
+}
+
+func requestMuseLogin(ctx context.Context, plugin *museVideoPlugin, method string) (museLoginStatus, int, bool) {
+	if plugin == nil {
+		return museLoginStatus{}, 0, false
+	}
+	defer plugin.http.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	response, err := plugin.request(ctx, method, "/login", nil)
+	if err == nil {
+		defer response.Body.Close()
+		if response.StatusCode == http.StatusOK || response.StatusCode == http.StatusAccepted || response.StatusCode == http.StatusConflict {
+			var status museLoginStatus
+			if json.NewDecoder(io.LimitReader(response.Body, 2048)).Decode(&status) == nil {
+				switch status.State {
+				case "idle", "queued", "opening", "open", "closed", "failed", "verifying", "ready", "needs_login", "proxy_failed", "session_unverified", "desktop_required":
+					return museLoginStatus{State: status.State, DesktopAvailable: status.DesktopAvailable}, response.StatusCode, true
+				}
+			}
+		}
+	}
+	return museLoginStatus{}, 0, false
 }

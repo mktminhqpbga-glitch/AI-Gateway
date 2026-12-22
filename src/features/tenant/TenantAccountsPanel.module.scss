@@ -445,3 +445,32 @@
     grid-template-columns: 1fr;
   }
 }
+
+.musePanel {
+  display: grid;
+  min-width: 0;
+  padding: 16px 6px 4px;
+  border: 0;
+  gap: 12px;
+  overflow-wrap: anywhere;
+  input {
+    max-width: 100%;
+  }
+  code {
+    font-size: 12px;
+    padding: 10px;
+    background: var(--bg-secondary);
+    border-radius: 8px;
+  }
+  .actions {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .customerList > div {
+    padding: 10px 0;
+    border-top: 1px solid var(--border-color);
+  }
+  input[type='number'] {
+    width: 80px;
+  }
+}

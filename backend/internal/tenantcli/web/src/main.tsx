@@ -1,9 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/global.scss';
 import './tenant.scss';
 
-type MediaKind='text'|'image'|'video';
+type MediaKind='text'|'image'|'video'|'voice';
 type User={id:string;name:string;status:string;monthly_limit:number};
 type PricingUnit='request'|'k_tokens'|'image'|'video_second';
 type Route={id:string;label:string;kind:MediaKind;provider:string;upstream_model:string;pool_id:string;max_concurrent:number;price_credits:number;pricing_unit:PricingUnit;max_units:number;enabled:boolean;input_mimes:string[]};
@@ -17,12 +17,13 @@ type Job={id:string;model:string;type:string;status:string;error:string|null;cre
 type KeyUsage={key_id:string;user_id:string;spent_or_reserved_credits:number;limit:number|null};
 type UserPrice={user_id:string;route_id:string;unit_price:number};
 type BillingEvent={id:string;job_id:string;user_id:string;key_id:string;event:string;credits:number;recorded_at:string};
-type Capabilities={text_generate:boolean;image_generate:boolean;image_edit:boolean;video_generate:boolean;reference_upload:boolean;audio_input:boolean;document_input:boolean;note:string};
-const categories=[{id:'text',label:'Văn bản',icon:'T'},{id:'image',label:'Hình ảnh',icon:'I'},{id:'video',label:'Video',icon:'V'}] as const;
+type Capabilities={text_generate:boolean;image_generate:boolean;image_edit:boolean;video_generate:boolean;voice_generate?:boolean;reference_upload:boolean;audio_input:boolean;document_input:boolean;note:string};
+const categories=[{id:'text',label:'Văn bản',icon:'T'},{id:'image',label:'Hình ảnh',icon:'I'},{id:'video',label:'Video',icon:'V'},{id:'voice',label:'Voice',icon:'A'}] as const;
 
-function App() {
+export function App() {
   const [token,setToken]=useState('');
   const [ready,setReady]=useState(false);
+  const session = useRef(new AbortController());
   const [section,setSection]=useState('overview');
   const [search,setSearch]=useState('');
   const [jobFilter,setJobFilter]=useState('all');
@@ -64,17 +65,20 @@ function App() {
   const [keyRate,setKeyRate]=useState(60);
   const [editQuota,setEditQuota]=useState<Record<string,string>>({});
 
-  async function api<T=unknown>(path:string,method='GET',body?:unknown):Promise<T> {
-    const endpoint = path;
-    const resp=await fetch(endpoint,{
+  const api = useCallback(async <T,>(path:string,method='GET',body?:unknown):Promise<T> => {
+    const { signal } = session.current;
+    const resp=await fetch(path,{
       method,headers:{Authorization:'Bearer '+token,...(body!==undefined?{'Content-Type':'application/json'}:{})},
       body:body!==undefined?JSON.stringify(body):undefined,
+      cache:'no-store',signal,
     });
     const value=await resp.json();
+    signal.throwIfAborted();
     if(!resp.ok)throw new Error(value?.error?.message||'Yêu cầu thất bại.');
     return value as T;
-  }
-  async function refresh() {
+  }, [token]);
+  const refresh = useCallback(async () => {
+    const { signal } = session.current;
     const [u,r,k,g,j,o,usage,d,pluginData,prices,billing,available]=await Promise.all([
       api<{data:User[]}>('/v0/management/tenants/users'),api<{data:Route[]}>('/v0/management/tenants/models'),
       api<{data:Key[]}>('/v0/management/tenants/keys'),api<{data:Grant[]}>('/v0/management/tenants/grants'),
@@ -86,27 +90,47 @@ function App() {
       api<{data:BillingEvent[]}>('/v0/management/tenants/billing'),
       api<{data:Capabilities}>('/v0/management/tenants/capabilities'),
     ]);
+    signal.throwIfAborted();
     setUsers(u.data);setRoutes(r.data);setKeys(k.data);setGrants(g.data);setJobs(j.data);setOverview(o);
     setKeyUsage(usage.keys);setModelDefaults(d.data);setPlugins(pluginData.data);
     setUserPrices(prices.data);setBillingEvents(billing.data);setCapabilities(available.data);
     setReady(true);
+  }, [api]);
+  useEffect(()=>{if(ready){const t=setInterval(()=>void refresh().catch(()=>{}),10000);return ()=>clearInterval(t);}},[ready,refresh]);
+
+  function resetSession(nextToken = '') {
+    session.current.abort();
+    session.current = new AbortController();
+    setToken(nextToken);
+    setReady(false);
+    setNewKey('');
+    setError('');
+    setNotice('');
+    setSaving(false);
+    setEditQuota({});
+    setPriceDrafts({});
   }
-  useEffect(()=>{if(ready){const t=setInterval(()=>void refresh().catch(()=>{}),10000);return ()=>clearInterval(t);}},[ready,token]);
 
   async function perform(operation:()=>Promise<unknown>, success='Đã cập nhật') {
     if(saving)return;
+    const { signal } = session.current;
     setSaving(true);setError('');setNotice('');
-    try{await operation();setNotice(success);await refresh();}
-    catch(e){setError(e instanceof Error?e.message:String(e));}
-    finally{setSaving(false);}
+    try{await operation();signal.throwIfAborted();setNotice(success);await refresh();}
+    catch(e){if(!signal.aborted)setError(e instanceof Error?e.message:String(e));}
+    finally{if(!signal.aborted)setSaving(false);}
   }
   async function connect(e:FormEvent) {
     e.preventDefault();
+    if(saving)return;
+    const { signal } = session.current;
     setError('');
-    try{await refresh();}catch(e){setError(e instanceof Error?e.message:String(e));}
+    setSaving(true);
+    try{await refresh();}
+    catch(e){if(!signal.aborted)setError(e instanceof Error?e.message:String(e));}
+    finally{if(!signal.aborted)setSaving(false);}
   }
   function selectKind(next:MediaKind){
-    setKind(next);setProvider(next==='video'?'xai':'codex');setPool(next==='video'?'xai':'codex');
+    setKind(next);setProvider(next==='video'||next==='voice'?'xai':'codex');setPool(next==='video'||next==='voice'?'xai':'codex');
     setPricingUnit('request');setMaxUnits(1);
   }
   const granted=(uid:string,rid:string)=>grants.some(g=>g.user_id===uid&&g.route_id===rid&&g.enabled);
@@ -124,9 +148,9 @@ function App() {
       <p>Nhập khóa quản trị CLIProxyAPI hiện tại để sử dụng chung quyền quản trị.</p>
       <form onSubmit={connect}>
         <label htmlFor="adminToken">Management Key CLIProxyAPI</label>
-        <input id="adminToken" type="password" className="input" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} placeholder="Management Key hiện có" required/>
+        <input id="adminToken" type="password" className="input" autoComplete="off" value={token} onChange={e=>resetSession(e.target.value)} placeholder="Management Key hiện có" required/>
         {error&&<p className="tg-error" role="alert">{error}</p>}
-        <button className="btn btn-primary" type="submit">Mở bảng điều khiển</button>
+        <button className="btn btn-primary" type="submit" disabled={saving}>Mở bảng điều khiển</button>
       </form>
       <p className="tg-hint">Dùng khóa quản trị CLIProxyAPI đang có. Khóa không được ghi vào trình duyệt.</p>
     </div>
@@ -148,7 +172,7 @@ function App() {
       ].map(([id,label,icon])=><button key={id} className={'tg-nav '+(section===id?'tg-active':'')} onClick={()=>setSection(id)}><span>{icon}</span>{label}</button>)}
       <div className="tg-side-footer">
         <span className="tg-dot"/>{overview.mode==='native-cli'?'CHẠY TRONG CLI CHÍNH':'CHƯA KẾT NỐI'}
-        {button('Khóa giao diện',()=>{setReady(false);setToken('');setNewKey('');})}
+        <button type="button" className="btn btn-secondary" onClick={()=>resetSession()}>Khóa giao diện</button>
       </div>
     </aside>
     <main className="tg-main">
@@ -164,7 +188,7 @@ function App() {
         <div className="card"><span>Khóa API</span><strong>{keys.filter(x=>x.status==='active').length}</strong></div>
         <div className="card"><span>Chờ xử lý</span><strong>{jobs.filter(x=>x.status==='queued').length}</strong></div>
       </div>
-      {capabilities&&section!=='docs'&&<div className="tg-capability-bar"><strong>Khả năng tenant:</strong><span className="tg-on">Văn bản {capabilities.text_generate?'có adapter':'chưa hỗ trợ'}</span><span className={capabilities.image_generate?'tg-on':'tg-off'}>Tạo ảnh {capabilities.image_generate?'có adapter':'chưa hỗ trợ'}</span><span className={capabilities.video_generate?'tg-on':'tg-off'}>Video {capabilities.video_generate?'có adapter':'chưa hỗ trợ'}</span><span className={capabilities.reference_upload?'tg-on':'tg-off'}>Tệp tham chiếu {capabilities.reference_upload?'có adapter':'chưa hỗ trợ'}</span></div>}
+      {capabilities&&section!=='docs'&&<div className="tg-capability-bar"><strong>Khả năng tenant:</strong><span className="tg-on">Văn bản {capabilities.text_generate?'có adapter':'chưa hỗ trợ'}</span><span className={capabilities.image_generate?'tg-on':'tg-off'}>Tạo ảnh {capabilities.image_generate?'có adapter':'chưa hỗ trợ'}</span><span className={capabilities.video_generate?'tg-on':'tg-off'}>Video {capabilities.video_generate?'có adapter':'chưa hỗ trợ'}</span><span className={capabilities.voice_generate?'tg-on':'tg-off'}>Voice {capabilities.voice_generate?'có adapter TTS':'chưa hỗ trợ'}</span><span className={capabilities.reference_upload?'tg-on':'tg-off'}>Tệp tham chiếu {capabilities.reference_upload?'có adapter':'chưa hỗ trợ'}</span></div>}
       {section==='overview'&&<div className="tg-two">
         <section className="card tg-span tg-overview-intro"><div><h2>Hệ thống API đa khách hàng</h2><p>Một CLIProxyAPI, một cổng 8317. Khách hàng chỉ truy cập những model đã được cấp và sử dụng API Key của riêng họ.</p></div><a className="btn btn-primary" href="/management/tenants/docs/openapi.yaml" target="_blank" rel="noopener noreferrer">Xem hợp đồng API</a></section>
         <section className="card"><h2>Trạng thái vận hành</h2><div className="tg-overview-grid"><div><small>Đang chạy</small><strong>{jobs.filter(j=>j.status==='running').length}</strong></div><div><small>Chờ xử lý</small><strong>{jobs.filter(j=>j.status==='queued').length}</strong></div><div><small>Chưa rõ kết quả</small><strong>{jobs.filter(j=>['unknown','resuming'].includes(j.status)).length}</strong></div><div><small>Hoàn thành</small><strong>{jobs.filter(j=>j.status==='completed').length}</strong></div></div><p className="tg-hint">Tác vụ chưa rõ kết quả không được gửi POST lại tự động; cần đối soát với upstream trước khi giải phóng quota.</p></section>
@@ -174,7 +198,7 @@ function App() {
       {section==='users'&&<div className="tg-two">
         <section className="card">
           <h2>Thêm người dùng</h2>
-          <p>Mỗi người được cấp quyền Text / Image / Video riêng.</p>
+          <p>Mỗi người được cấp quyền Text / Image / Video / Voice riêng.</p>
           <form onSubmit={e=>{e.preventDefault();void perform(async()=>{await api('/v0/management/tenants/users','POST',{name,monthly_limit:quota});setName('');},'Đã tạo người dùng');}}>
             <label htmlFor="newName">Tên người dùng</label><input id="newName" className="input" value={name} onChange={e=>setName(e.target.value)} required placeholder="Ví dụ: Công ty A"/>
             <label htmlFor="quota">Quota tháng (credit)</label><input id="quota" className="input" type="number" min="0" step="1" value={quota} onChange={e=>setQuota(Number(e.target.value))}/>
@@ -252,7 +276,7 @@ function App() {
       </div>}
       {section==='grants'&&<section className="card">
         <h2>Cấp AI riêng cho từng người</h2>
-        <p>Mặc định cả ba nhóm Text / Image / Video đều có mặt, nhưng không ai được quyền dùng model trước khi được cấp.</p>
+        <p>Mặc định cả bốn nhóm Text / Image / Video / Voice đều có mặt, nhưng không ai được quyền dùng model trước khi được cấp.</p>
         <label htmlFor="grantUser">Người dùng</label>
         <select className="input tg-short" id="grantUser" value={userId} onChange={e=>setUserId(e.target.value)}><option value="">Chọn người dùng</option>{users.map(u=><option key={u.id} value={u.id}>{u.name}</option>)}</select>
         {categories.map(cat=><div key={cat.id} className="tg-grant-group"><h3>{cat.label}</h3>

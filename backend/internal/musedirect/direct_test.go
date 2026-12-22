@@ -30,7 +30,7 @@ func TestClientIsolation(t *testing.T) {
 	}
 	var store tenantcli.Store
 	c, err := Load(file, &store)
-	if err != nil || len(store.MuseAccounts) != 1 {
+	if err != nil || len(store.MuseSnapshot()) != 1 {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -59,5 +59,50 @@ func TestVideoReferences(t *testing.T) {
 	prompt, refs, err := promptFor(j)
 	if err != nil || !strings.Contains(prompt, "Kéo dài") || !strings.Contains(prompt, "Ảnh tham chiếu 2") || strings.Join(refs, ",") != "one,two,three" {
 		t.Fatal(err, prompt, refs)
+	}
+}
+
+func TestImportConcurrentOwners(t *testing.T) {
+	if _, err := exec.LookPath("bun"); err != nil {
+		t.Skip("no Bun")
+	}
+	dir := t.TempDir()
+	s, err := tenantcli.Open(filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c, err := Load(filepath.Join(dir, "pool.json"), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{}
+	for _, n := range []string{"one", "two"} {
+		u, e := s.CreateUser(n, 10)
+		if e != nil {
+			t.Fatal(e)
+		}
+		k, _, e := s.IssueKey(u.ID, 10, 60)
+		if e != nil {
+			t.Fatal(e)
+		}
+		keys = append(keys, k.ID)
+	}
+	results := make(chan error, 2)
+	for _, k := range keys {
+		go func() {
+			raw := []byte(`[{"id":"same-account","cookie":"session=duplicate","daily_limit":2}]`)
+			_, e := c.Import(s, k, raw)
+			results <- e
+		}()
+	}
+	var accepted int
+	for range keys {
+		if e := <-results; e == nil {
+			accepted++
+		}
+	}
+	if accepted != 1 || len(s.MuseSnapshot()) != 1 || s.HasMuseKey(keys[0]) == s.HasMuseKey(keys[1]) {
+		t.Fatal("cookie crossed keys")
 	}
 }

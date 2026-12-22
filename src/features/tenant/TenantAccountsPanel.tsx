@@ -7,17 +7,13 @@ import { copyToClipboard } from '@/utils/clipboard';
 import { tenantRequest } from './tenantApi';
 import styles from './TenantAccountsPanel.module.scss';
 
-type Kind = 'text' | 'image' | 'video';
+type Kind = 'text' | 'image' | 'video' | 'voice';
 type User = { id: string; name: string; app_name?: string; status: string; monthly_limit: number };
-type Key = { id: string; user_id: string; prefix: string; status: string };
+type Key = { id: string; user_id: string; prefix: string; status: string; monthly_limit: number };
 type Model = { id: string; label: string; kind: Kind; enabled: boolean };
 type Default = { user_id: string; kind: string; route_id: string };
-type Catalog = {
-  id: string;
-  provider: string;
-  image_generation?: boolean;
-  video_generation?: boolean;
-};
+type Catalog = { id: string; provider: string; image_generation?: boolean; video_generation?: boolean; tenant_video_generation?: boolean; tenant_voice_generation?: boolean };
+const supportsVideo = (model: Catalog) => model.tenant_video_generation ?? model.video_generation ?? false;
 type Summary = {
   total: number;
   queued: number;
@@ -37,7 +33,7 @@ type Props = {
   openTasks: (userId: string) => void;
   createSignal: number;
 };
-const kinds: Kind[] = ['text', 'image', 'video'];
+const kinds: Kind[] = ['text', 'image', 'video', 'voice'];
 
 export function TenantAccountsPanel({
   users,
@@ -52,10 +48,10 @@ export function TenantAccountsPanel({
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [appName, setAppName] = useState('');
-  const [quota, setQuota] = useState(1000);
+  const [quota, setQuota] = useState(0);
   const [rpm, setRpm] = useState(60);
-  const [chosen, setChosen] = useState<Record<Kind, string>>({ text: '', image: '', video: '' });
-  const [price, setPrice] = useState<Record<Kind, number>>({ text: 1, image: 1, video: 1 });
+  const [chosen, setChosen] = useState<Record<Kind, string>>({ text: '', image: '', video: '', voice: '' });
+  const [price, setPrice] = useState<Record<Kind, number>>({ text: 1, image: 1, video: 1, voice: 1 });
   const [catalog, setCatalog] = useState<Catalog[]>([]);
   const [catalogError, setCatalogError] = useState('');
   const [catalogLoading, setCatalogLoading] = useState(false);
@@ -69,6 +65,7 @@ export function TenantAccountsPanel({
   const [error, setError] = useState('');
   const [detailError, setDetailError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [quotaChange, setQuotaChange] = useState<{ userId: string; error?: string }>();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [keySecrets, setKeySecrets] = useState<{
@@ -111,7 +108,7 @@ export function TenantAccountsPanel({
     setError('');
     setCatalogError('');
     setCatalogLoading(true);
-    void tenantRequest<{ data: Catalog[] }>('/catalog')
+    void tenantRequest<{ data: Catalog[] }>('/catalog?include_muse=true')
       .then((result) => {
         if (active) setCatalog(result.data || []);
       })
@@ -161,11 +158,12 @@ export function TenantAccountsPanel({
       setError(t('tenant_ui.image_invalid'));
       return;
     }
-    if (
-      chosen.video &&
-      !catalog.some((model) => model.id === chosen.video && model.video_generation)
-    ) {
+    if (chosen.video && !catalog.some((model) => model.id === chosen.video && supportsVideo(model))) {
       setError(t('tenant_ui.video_notice'));
+      return;
+    }
+    if (chosen.voice && !catalog.some((model) => model.id === chosen.voice && model.tenant_voice_generation)) {
+      setError(t('tenant_ui.voice_notice'));
       return;
     }
     if (!selectedModels.length) {
@@ -194,7 +192,8 @@ export function TenantAccountsPanel({
       setCreating(false);
       setName('');
       setAppName('');
-      setChosen({ text: '', image: '', video: '' });
+      setQuota(0);
+      setChosen({ text: '', image: '', video: '', voice: '' });
       await refresh();
       setSelected(result.user.id);
     } catch (failure) {
@@ -214,6 +213,26 @@ export function TenantAccountsPanel({
       (!status || user.status === status)
   );
   const accountKeys = keys.filter((key) => key.user_id === selected);
+  const creditLimited = Boolean(
+    active &&
+      (active.monthly_limit !== 0 ||
+        accountKeys.some((key) => key.status === 'active' && key.monthly_limit !== 0))
+  );
+  const changingQuota = quotaChange !== undefined && quotaChange.error === undefined;
+  const removeCreditLimit = async (userId: string) => {
+    if (changingQuota) return;
+    setQuotaChange({ userId });
+    try {
+      await tenantRequest(`/users/${encodeURIComponent(userId)}/quota/unlimited`, 'POST');
+      await refresh();
+      setQuotaChange(undefined);
+    } catch (failure) {
+      setQuotaChange({
+        userId,
+        error: failure instanceof Error ? failure.message : String(failure),
+      });
+    }
+  };
   const format = (value?: number) => (value === undefined ? '—' : value.toLocaleString('vi-VN'));
   const accountStatus = (value: string) =>
     t(
@@ -226,7 +245,7 @@ export function TenantAccountsPanel({
 
   return (
     <div className={styles.root}>
-      <MuseAccounts />
+      <MuseAccounts keys={keys} users={users} />
       {error && !creating && (
         <p role="alert" className={styles.error}>
           {error}
@@ -403,7 +422,30 @@ export function TenantAccountsPanel({
                   </div>
                 </section>
                 <section className={styles.section}>
-                  <h3>{t('tenant_ui.usage')}</h3>
+                  <div className={styles.sectionHeading}>
+                    <h3>{t('tenant_ui.usage')}</h3>
+                    {active.status === 'active' && creditLimited && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={changingQuota}
+                        aria-describedby="tenant-credit-limit-scope"
+                        onClick={() => void removeCreditLimit(active.id)}
+                      >
+                        {t('tenant_ui.remove_credit_limit')}
+                      </button>
+                    )}
+                  </div>
+                  {active.status === 'active' && creditLimited && (
+                    <p id="tenant-credit-limit-scope" className={styles.hint}>
+                      {t('tenant_ui.remove_credit_limit_scope')}
+                    </p>
+                  )}
+                  {quotaChange?.userId === active.id && quotaChange.error && (
+                    <p role="alert" className={styles.error}>
+                      {quotaChange.error}
+                    </p>
+                  )}
                   <div className={styles.grants}>
                     <div>
                       <span>{t('tenant_ui.monthly_credit')}</span>
@@ -519,8 +561,9 @@ export function TenantAccountsPanel({
                     {catalog
                       .filter((model) => {
                         if (kind === 'image') return model.image_generation;
-                        if (kind === 'video') return model.video_generation;
-                        return !model.video_generation && !(model.provider === 'muse-http' && model.image_generation);
+                        if (kind === 'video') return supportsVideo(model);
+                        if (kind === 'voice') return model.tenant_voice_generation;
+                        return !supportsVideo(model) && !model.tenant_voice_generation && !(model.provider === 'muse-http' && model.image_generation);
                       })
                       .map((model) => (
                         <option key={model.id} value={model.id}>
@@ -543,9 +586,10 @@ export function TenantAccountsPanel({
                 </label>
                 {kind === 'video' &&
                   !catalogLoading &&
-                  !catalog.some((model) => model.video_generation) && (
+                  !catalog.some(supportsVideo) && (
                     <small>{t('tenant_ui.video_notice')}</small>
                   )}
+                {kind === 'voice' && <small>{t('tenant_ui.voice_notice')}</small>}
                 {kind === 'image' &&
                   !catalogLoading &&
                   !catalog.some((model) => model.image_generation) && (

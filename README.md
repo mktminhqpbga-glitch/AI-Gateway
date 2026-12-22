@@ -6,8 +6,10 @@ Repository này lưu **mã nguồn** của hệ thống quản trị CPAMC và b
 - **CLIProxyAPI:** mã Go tại [`backend/`](backend/), phục vụ API `/v1`, quản trị, xác thực, định tuyến và tenant API.
 - **Triển khai hiện tại:** backend phục vụ giao diện CPAMC từ `http://127.0.0.1:8317/management.html`; **không cần chạy** Vite Preview cổng 6969.
 - **Build UI:** `bun install && bun run build`; sau đó chép `dist/index.html` vào thư mục `static/management.html` của CLIProxyAPI runtime.
-- **Build backend:** `cd backend && go build -o cli-proxy-api ./cmd/server` (cấu hình và dữ liệu chạy phải quản lý riêng, **không commit**).
-- **Toonflow:** Chọn Local hoặc Proxy HTTPS và dùng cùng commit cho plugin và backend. [Cấu hình và đóng gói Toonflow](integrations/toonflow/README.md#cùng-một-commit-cho-local-và-proxy)
+- **Build backend:** dùng Go 1.26.11 trở lên và chạy `cd backend && go build -o cli-proxy-api ./cmd/server`. Quản lý cấu hình và dữ liệu chạy trong runtime riêng.
+- **Toonflow:** Dùng cùng commit cho plugin và backend. [Cấu hình Toonflow](integrations/toonflow/README.md).
+- **Muse HTTP và Studio** — [Nhập nhiều tài khoản, chia việc và theo dõi quota](docs/muse-direct-studio.vi.md).
+- **3proxy:** Tùy chọn dùng SOCKS5 nội bộ cho kết nối tới nhà cung cấp và Muse Video. [Cấu hình 3proxy](integrations/3proxy/README.md).
 
 **OAuth Antigravity:** đặt `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_ID` và
 `CLIPROXY_ANTIGRAVITY_OAUTH_CLIENT_SECRET` của OAuth client được cấp quyền trong
@@ -15,6 +17,8 @@ môi trường của tiến trình Gateway hoặc trong tệp `.env` tại thư 
 được khởi chạy. Nếu dùng trình giám sát, đặt tệp tại `runtime/.env` của lần
 triển khai đó. Dùng client hỗ trợ callback `http://localhost:51121/oauth-callback`
 rồi khởi động lại Gateway và bắt đầu phiên đăng nhập mới.
+
+Xem [bản đồ đầu vào và đầu ra](docs/luong-dau-vao-dau-ra.md) cho Toonflow, API khách hàng, Muse và bảng quản trị.
 
 **Bảo mật:** không đưa API Key, cookie, OAuth credentials, cấu hình `config.yaml` thực, tenant database hoặc dữ liệu runtime lên GitHub. Đây là mã nguồn, **không phải bản sao dữ liệu máy Mac**.
 
@@ -190,32 +194,96 @@ hạn luồng tạo video này ở nền tảng Vertex AI.
    PNG/JPEG, tỷ lệ 16:9 hoặc 9:16 và thời lượng 4, 6 hoặc 8 giây. Dùng 8 giây
    cho 1080p. Adapter hiện tạo video không kèm âm thanh.
 
-### Cập nhật và khởi động lại trên Codex Cloud
 
-Trong trang **Hệ thống**, **Kiểm tra cập nhật** đọc commit của nhánh đang theo dõi.
-Trình giám sát dùng `main` theo mặc định hoặc nhánh trong biến
-`AI_GATEWAY_UPDATE_BRANCH`. **So sánh phiên bản** mở diff với đích cập nhật.
-**Cập nhật và khởi động lại** bật khi nhánh có commit mới nối tiếp bản đang chạy.
-Luồng này yêu cầu CLIProxyAPI chạy qua trình giám sát cục bộ. Dùng cùng thư mục
-runtime và cấu hình khi cần khởi động lại trình giám sát:
+<a id="bat-cap-nhat-tu-web"></a>
+### Tạo giọng nói Gemini trong Voice
 
-```bash
-bash /workspace/AI-Gateway/scripts/cloud-supervise.sh \
-  /workspace/AI-Gateway /workspace/.ai-gateway-tools \
-  /path/to/runtime /path/to/runtime/config.yaml
+Thêm một khóa **Gemini API** trong **AI Provider**. Trong **Khách hàng & API**,
+tải lại danh mục CLI và chọn `gemini-3.8-flash-tts` hoặc
+`gemini-3.8-flash-lite-tts` ở mục **Voice**. Các model Gemini 2.5 Flash/Pro TTS
+cũng dùng được nếu khóa còn quyền. Nếu khóa Gemini có danh sách model riêng,
+thêm ID TTS cần dùng vào danh sách đó. Với Gateway kết nối tới CLIProxyAPI
+riêng, model cần có trong danh mục của CLIProxyAPI. Gemini 3.8 TTS dùng
+Gemini Interactions qua `/v1beta/interactions`.
+
+Cấp quyền route Voice cho khóa khách hàng. Gửi `POST /v1/tenant/models/{id}/voice/generate`
+với `Idempotency-Key` và khóa khách hàng dạng `Authorization: Bearer`, rồi theo
+dõi tác vụ và tải file tại `output.url`. Gemini mặc định dùng giọng `Kore` và
+trả WAV mono 24 kHz. Ví dụ nội dung yêu cầu:
+
+```json
+{"input":"Xin chào, mời bạn nghe phần giới thiệu.","voice":"Kore","response_format":"wav","task":"tts"}
 ```
 
-Runtime phải là thư mục riêng có thư mục con `static`. Backend lắng nghe
-`127.0.0.1:8317` và dùng khóa quản trị hiện có. Trình giám sát build ứng viên
+[Tạo giọng nói qua Gemini API](https://ai.google.dev/gemini-api/docs/speech-generation)
+
+### Bật cập nhật từ web trên Mac hoặc Linux
+
+Chỉ dùng quy trình cập nhật qua GitHub khi nhánh nguồn đã chứa cả lịch sử bản đang chạy và mã mới. Nếu còn báo `non_fast_forward`, giữ nguyên bản đang chạy, không ép ghi đè. Khi gọi không tham số, script mặc định theo dõi `main`.
+
+Nếu trang **Hệ thống** hiện `dev` hoặc `source-…` và yêu cầu bật trình giám sát, hãy chuyển sang cách chạy dưới đây một lần. Chuẩn bị Git, Python 3 và Bun. Dừng tiến trình AI-Gateway cũ đang giữ cổng trước khi chạy lệnh. Từ thư mục repo đang chứa `runtime/config.yaml`:
+
+```bash
+git fetch --no-tags origin refs/heads/main &&
+  git show FETCH_HEAD:scripts/cloud-supervise.sh > runtime/cloud-supervise.sh &&
+  bash runtime/cloud-supervise.sh
+```
+
+Trình giám sát build bản `main` từ GitHub và chạy với cùng `runtime/config.yaml`. Nếu có `runtime/management-key.txt`, trình giám sát dùng khóa đó khi `MANAGEMENT_PASSWORD` chưa được đặt. Giữ Terminal chạy trình giám sát. Khi thấy phiên bản `main-…` trên trang **Hệ thống**, các lần cập nhật tiếp theo dùng nút **Cập nhật và khởi động lại**.
+
+Trong trang **Hệ thống**, **So sánh phiên bản** mở diff giữa bản đang chạy và
+nhánh cập nhật của AI-Gateway. Trình giám sát theo dõi nhánh của checkout, hoặc
+nhánh trong `AI_GATEWAY_UPDATE_BRANCH` nếu được đặt. Khi checkout đang ở một
+commit tách rời và chưa chỉ định nhánh, trình giám sát dùng `main`.
+**Cập nhật và khởi động lại** bật khi nhánh đó có commit kế tiếp trong cùng lịch sử.
+
+Nếu đang chạy phiên bản `work-…` với trình giám sát cũ, tải script mới một lần
+từ nhánh `main` sau khi đã hợp nhất cả hai lịch sử. Đặt `repo`, `tools` và `runtime` thành các đường dẫn đang
+dùng trên máy của bạn:
+
+```bash
+git -C "$repo" fetch --no-tags origin refs/heads/main &&
+  git -C "$repo" show FETCH_HEAD:scripts/cloud-supervise.sh > "$runtime/cloud-supervise.sh"
+```
+
+Dừng trình giám sát cũ bằng cách bạn dùng để quản lý nó. Sau đó khởi động
+script mới với biến môi trường chứa khóa quản trị hiện có và cùng cấu hình:
+
+```bash
+AI_GATEWAY_UPDATE_BRANCH=main bash "$runtime/cloud-supervise.sh" \
+  "$repo" "$tools" "$runtime" "$runtime/config.yaml"
+```
+
+Runtime phải là thư mục riêng có tệp cấu hình hiện có. Backend lắng nghe
+`127.0.0.1:8317` theo mặc định. Nếu dùng cổng khác trong cấu hình, đặt
+`AI_GATEWAY_UPDATE_PORT` tương ứng khi khởi động trình giám sát. Trình giám sát build ứng viên
 trong runtime, kiểm tra `/healthz` và bản HTML trước khi ghi nhận commit đang
 chạy, và khởi động lại bản trước nếu ứng viên không lên. Nhật ký build ở
 `update/build.log` trong runtime. Checkout Git và dữ liệu tenant được giữ ở chỗ
-cũ.
+cũ. Mỗi bản quản lý phục vụ giao diện từ thư mục build của chính nó.
+
+Trình giám sát tìm Go đáp ứng phiên bản trong `backend/go.mod`, kể cả Go cài trong `/usr/local/go` hoặc Homebrew trên Mac. Nếu thiếu, trình giám sát tải gói Go chính thức, kiểm tra SHA-256 và lưu trong `runtime/update-tools` hoặc thư mục công cụ đã chỉ định. Nếu trình giám sát cũ báo `go: command not found`, tải lại script theo bước trên.
 
 Khóa API tenant phát hành mới hiển thị trong trang **Khách hàng & API → Tài
 khoản API**. Sao lưu tệp `tenants.db.key` cùng cơ sở dữ liệu tenant và bảo vệ
 quyền truy cập vào tệp khóa. Khóa đời cũ chỉ có hash nên cần cấp lại nếu đã mất
 bản gốc.
+
+### Tạo video Veo bằng khóa khách hàng
+
+Chế độ chạy backend tích hợp dùng **Vertex AI** với tài khoản dịch vụ có quyền gọi Veo trong dự án và vùng đã cấu hình. Tuyến Veo dành cho khóa khách hàng được phục vụ ở chế độ này. Sau khi nhập tài khoản bằng tùy chọn `-vertex-import` hoặc API quản trị hiện có, đặt `location` thành vùng hỗ trợ Veo của dự án và thêm `openapi_models` vào **bản ghi xác thực Vertex trong thư mục auth của CLIProxyAPI**. Giữ nguyên thông tin xác thực có sẵn. Ví dụ trường cần thêm, không kèm thông tin xác thực:
+
+```json
+{"location":"us-central1","openapi_models":["veo-3.1-generate-001","veo-3.1-fast-generate-001"]}
+```
+
+Dùng ID model gốc khi đăng ký cho tài khoản dịch vụ. Sau khi danh mục tải lại, chọn Veo trong mục **Khách hàng & API** và tải lại danh sách model trong Toonflow. Yêu cầu video dùng tuyến tenant hiện có, ví dụ `POST /v1/tenant/models/cli-video-veo-3-1-fast-generate-001/video/generate` với khóa khách hàng và `Idempotency-Key`:
+
+```json
+{"prompt":"A red circle moving on a white background","seconds":8,"aspect_ratio":"9:16","resolution":"720p"}
+```
+
+Bản tích hợp tạo một video từ văn bản hoặc từ một ảnh PNG/JPEG đã tải qua `/v1/tenant/media`. Trường `references` là mảng chứa mã ảnh do API trả về. Chọn 4, 6 hoặc 8 giây và tỷ lệ 16:9 hoặc 9:16. Chế độ 1080p yêu cầu 8 giây. Theo dõi tác vụ qua `GET /v1/tenant/jobs/:job` và tải video từ đường dẫn trong kết quả với cùng khóa khách hàng.
 
 ## Security
 

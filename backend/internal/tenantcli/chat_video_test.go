@@ -36,7 +36,7 @@ func TestTenantSubmitAppliesChatVideoBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	oversizeText := []byte(`{"messages":[{"role":"user","content":"` + strings.Repeat("a", maxTenantJSONBytes) + `"}]}`)
-	if _, err := store.Submit(identity, model.ID, "text", "generate", "oversize-text", oversizeText); !errors.Is(err, ErrInvalid) {
+	if _, err := store.Submit(identity, model.ID, "text", "generate", "oversize-text", oversizeText); !errors.Is(err, ErrInvalid) && !errors.Is(err, errTextRequestTooLarge) {
 		t.Fatalf("oversize text was not rejected: %v", err)
 	}
 	video := []byte(`{"messages":[{"role":"user","content":[{"type":"video_url","video_url":{"url":"data:video/mp4;base64,` +

@@ -199,26 +199,26 @@ func TestVideosModelValidationAllowsXAIVideoModel(t *testing.T) {
 		"x-ai/grok-imagine-video-1.5-lite",
 		"grok/grok-imagine-video-1.5-lite",
 	} {
-		if !isSupportedVideosModel(model) {
+		if !SupportsVideoGeneration(model) {
 			t.Fatalf("expected %s to be supported", model)
 		}
 	}
-	if !isSupportedVideosModel("sora-2") {
+	if !SupportsVideoGeneration("sora-2") {
 		t.Fatal("expected sora-2 to be supported by the OpenAI video wrapper")
 	}
 	if isXAIVideosModel("sora-2") {
 		t.Fatal("expected sora-2 not to be treated as a native xAI video model")
 	}
-	if isSupportedVideosModel("codex/grok-imagine-video") {
+	if SupportsVideoGeneration("codex/grok-imagine-video") {
 		t.Fatal("expected codex/grok-imagine-video to be rejected")
 	}
-	if isSupportedVideosModel("codex/grok-imagine-video-1.5") {
+	if SupportsVideoGeneration("codex/grok-imagine-video-1.5") {
 		t.Fatal("expected codex/grok-imagine-video-1.5 to be rejected")
 	}
-	if isSupportedVideosModel("codex/grok-imagine-video-1.5-preview") {
+	if SupportsVideoGeneration("codex/grok-imagine-video-1.5-preview") {
 		t.Fatal("expected codex/grok-imagine-video-1.5-preview to be rejected")
 	}
-	if isSupportedVideosModel("codex/grok-imagine-video-1.5-lite") {
+	if SupportsVideoGeneration("codex/grok-imagine-video-1.5-lite") {
 		t.Fatal("expected codex/grok-imagine-video-1.5-lite to be rejected")
 	}
 }

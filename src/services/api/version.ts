@@ -18,9 +18,29 @@ export type SourceUpdateStatus = {
 };
 
 export const isSourceCommit = (value?: string) => /^[a-f0-9]{40}$/.test(value ?? '');
+export const isSourceBuildVersion = (value?: string | null) =>
+  /^(?:dev|(?:[\w./-]+-)?[a-f0-9]{7,40}(?:-dirty)?)$/i.test(value?.trim() ?? '');
 
-const isSourceBuild = (version?: string | null) =>
-  /^(?:dev|(?:[\w./-]+-)?[a-f0-9]{7,40}(?:-dirty)?)$/i.test(version?.trim() ?? '');
+export function panelNeedsReload(version: string, commit?: string): boolean {
+  return (
+    /^[a-f0-9]{7,40}$/i.test(version) &&
+    isSourceCommit(commit) &&
+    !commit?.startsWith(version.toLowerCase())
+  );
+}
+
+export function sourceUpdateProgress(state?: SourceUpdateStatus['state']) {
+  switch (state) {
+    case 'queued':
+      return 'system_info.source_update_queued';
+    case 'building':
+      return 'system_info.source_updating';
+    case 'restarting':
+      return 'system_info.source_update_restarting';
+    default:
+      return undefined;
+  }
+}
 
 export const versionApi = {
   sourceUpdate: () => apiClient.get<SourceUpdateStatus>('/server/source-update', { timeout: 4000 }),
@@ -32,7 +52,7 @@ export const versionApi = {
       throw error;
     });
     if (source) return { type: 'source', source } as const;
-    if (isSourceBuild(serverVersion)) return { type: 'unmanaged-source' } as const;
+    if (isSourceBuildVersion(serverVersion)) return { type: 'unmanaged-source' } as const;
     return { type: 'release', release: await versionApi.checkLatest() } as const;
   },
 };

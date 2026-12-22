@@ -35,6 +35,16 @@ func mediaMIME(sniff []byte) string {
 		return "image/jpeg"
 	case len(sniff) >= 12 && string(sniff[:4]) == "RIFF" && string(sniff[8:12]) == "WEBP":
 		return "image/webp"
+	case len(sniff) >= 12 && string(sniff[:4]) == "RIFF" && string(sniff[8:12]) == "WAVE":
+		return "audio/wav"
+	case len(sniff) >= 3 && string(sniff[:3]) == "ID3":
+		return "audio/mpeg"
+	case len(sniff) >= 2 && sniff[0] == 0xff && sniff[1]&0xe0 == 0xe0:
+		return "audio/mpeg"
+	case len(sniff) >= 4 && string(sniff[:4]) == "fLaC":
+		return "audio/flac"
+	case len(sniff) >= 4 && string(sniff[:4]) == "OggS":
+		return "audio/ogg"
 	case len(sniff) >= 12 && string(sniff[4:8]) == "ftyp":
 		return "video/mp4"
 	default:

@@ -54,7 +54,7 @@ func ValidManifest(m PluginManifest) bool {
 			return false
 		}
 		seen[model.ID] = true
-		if model.Kind != "text" && model.Kind != "image" && model.Kind != "video" {
+		if model.Kind != "text" && model.Kind != "image" && model.Kind != "video" && model.Kind != "voice" {
 			return false
 		}
 		for _, action := range model.Actions {

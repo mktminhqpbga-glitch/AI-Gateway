@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
 import type { AgentModel, Job, createAgentClient } from './agentApi';
-import { parseBackup, tasksFor, type Team, type Member } from './team';
+import { parseBackup, tasksFor, runStudioBatch, type Team, type Member } from './team';
 import styles from './Studio.module.scss';
 
 type Client = ReturnType<typeof createAgentClient>;
@@ -16,6 +16,7 @@ export function Studio({ client, models }: { client: Client; models: AgentModel[
   const [selected, select] = useState('');
   const [dirty, setDirty] = useState(false);
   const [prompt, setPrompt] = useState('');
+  const [parallel, setParallel] = useState(false);
   const [batch, setBatch] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -28,6 +29,7 @@ export function Studio({ client, models }: { client: Client; models: AgentModel[
   const needsSource = ['muse-http-video-edit', 'muse-http-video-extend'].includes(
     model?.muse_operation ?? ''
   );
+  const canParallel = batch && model?.provider === 'muse-http' && model.type === 'video';
   const rows = tasksFor(prompt, batch);
   useEffect(() => () => current.current?.abort(), []);
   async function perform(work: (signal: AbortSignal) => Promise<void>) {
@@ -59,6 +61,7 @@ export function Studio({ client, models }: { client: Client; models: AgentModel[
     });
   }
   function pick(id: string) {
+    setParallel(false);
     select(id);
     setSource(undefined);
     setRefs([]);
@@ -129,21 +132,30 @@ export function Studio({ client, models }: { client: Client; models: AgentModel[
     if (model.reference_upload_available)
       for (const f of refs) images.push(await client.upload(f, signal));
     if (images.length) input.references = images;
-    for (const [index, row] of rows.entries()) {
-      signal.throwIfAborted();
-      const id = await client.submit(
-        model.id,
-        model.type as 'text' | 'image' | 'video',
-        { ...input, prompt: row },
-        member.id,
-        model.type === 'image' && images.length > 0
-      );
-      setPrompt(rows.slice(index + 1).join('\n'));
-      record({ id, status: 'queued' });
-      const job = await client.wait(id, signal, (status) => record({ id, status }));
-      record(job);
-      if (job.status !== 'completed') throw Error(job.error || job.status);
-    }
+    await runStudioBatch(
+      rows,
+      Boolean(canParallel && parallel),
+      signal,
+      async (row, index) => {
+        signal.throwIfAborted();
+        const id = await client.submit(
+          model.id,
+          model.type as 'text' | 'image' | 'video',
+          { ...input, prompt: row },
+          member.id,
+          model.type === 'image' && images.length > 0
+        );
+        setPrompt(rows.slice(index + 1).join('\n'));
+        record({ id, status: 'queued' });
+        return id;
+      },
+      async (id) => {
+        const job = await client.wait(id, signal, (status) => record({ id, status }));
+        record(job);
+        if (job.status !== 'completed') throw Error(job.error || job.status);
+      },
+      (id) => client.cancel(id)
+    );
     setPrompt('');
   }
   return (
@@ -350,10 +362,23 @@ export function Studio({ client, models }: { client: Client; models: AgentModel[
                   <input
                     type="checkbox"
                     checked={batch}
-                    onChange={(e) => setBatch(e.target.checked)}
+                    onChange={(e) => {
+                      setBatch(e.target.checked);
+                      setParallel(false);
+                    }}
                   />{' '}
                   {t('agent.studio.batch')}
                 </label>
+                {canParallel && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={parallel}
+                      onChange={(e) => setParallel(e.target.checked)}
+                    />{' '}
+                    {t('tenant_ui.muse_parallel')}
+                  </label>
+                )}
                 <div className={styles.actions}>
                   <Button
                     disabled={

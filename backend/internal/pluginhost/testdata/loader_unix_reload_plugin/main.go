@@ -39,11 +39,13 @@ extern void cliproxyPluginShutdown(void);
 extern const char* cliproxyTestMarker(void);
 extern int cliproxyTestFailInit(void);
 extern void cliproxyTestStoreHost(const void* host);
+extern int cliproxyTestLog(const uint8_t*, size_t, cliproxy_buffer*);
 extern void cliproxyTestOnShutdown(void);
 */
 import "C"
 
 import (
+	"os"
 	"strconv"
 	"sync/atomic"
 	"unsafe"
@@ -77,9 +79,14 @@ func cliproxyPluginCall(method *C.char, request *C.uint8_t, requestLen C.size_t,
 	response.ptr = nil
 	response.len = 0
 	var body []byte
-	if method != nil && C.GoString(method) == "test.shutdown_calls" {
+	switch C.GoString(method) {
+	case "test.shutdown_calls":
 		body = []byte(strconv.FormatInt(shutdownCalls.Load(), 10))
-	} else {
+	case "test.callback":
+		return C.cliproxyTestLog(request, requestLen, response)
+	case "test.exit":
+		os.Exit(19)
+	default:
 		body = []byte(C.GoString(C.cliproxyTestMarker()))
 	}
 	ptr := C.CBytes(body)
@@ -88,8 +95,6 @@ func cliproxyPluginCall(method *C.char, request *C.uint8_t, requestLen C.size_t,
 	}
 	response.ptr = ptr
 	response.len = C.size_t(len(body))
-	_ = request
-	_ = requestLen
 	return 0
 }
 

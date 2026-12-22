@@ -26,8 +26,9 @@ type MusePolicy struct {
 type MuseUsage struct {
 	MusePolicy
 	MuseAccount
-	Day  string `json:"day"`
-	Used int    `json:"used"`
+	Day     string `json:"day"`
+	Used    int    `json:"used"`
+	Running bool   `json:"running,omitempty"`
 }
 
 func MuseKind(model string) string {
@@ -42,8 +43,25 @@ func MuseKind(model string) string {
 	return ""
 }
 
+// MuseSnapshot is immutable. Imports only append and publish a new slice.
+func (s *Store) MuseSnapshot() []MuseAccount {
+	s.museMu.RLock()
+	defer s.museMu.RUnlock()
+	return s.museAccounts
+}
+func (s *Store) ReplaceMuseAccounts(rows []MuseAccount) {
+	s.museMu.Lock()
+	defer s.museMu.Unlock()
+	s.museAccounts = rows
+}
+func (s *Store) CanImportMuse(k string) bool {
+	return s.db.View(func(tx *bolt.Tx) error {
+		_, err := projectOwner(tx, k)
+		return err
+	}) == nil
+}
 func (s *Store) HasMuseKey(keyID string) bool {
-	for _, a := range s.MuseAccounts {
+	for _, a := range s.MuseSnapshot() {
 		if a.KeyID == keyID {
 			return true
 		}
@@ -128,7 +146,7 @@ func (s *Store) validateMuse(tx *bolt.Tx, m Model, keyID, action string, p map[s
 		var total int64
 		for _, id := range refs {
 			item, err := load[Media](tx, "files", []byte(id))
-			if err != nil || item.KeyID != keyID || item.Size > 2<<20 {
+			if err != nil || item.KeyID != keyID || !strings.HasPrefix(item.MIME, "image/") || item.Size > 2<<20 {
 				return ErrInvalid
 			}
 			total += item.Size
@@ -137,7 +155,7 @@ func (s *Store) validateMuse(tx *bolt.Tx, m Model, keyID, action string, p map[s
 			return fmt.Errorf("%w: ảnh tham chiếu quá lớn", ErrInvalid)
 		}
 	}
-	if m.Kind == "image" && action == "edit" && len(p["references"]) == 0 {
+	if m.Kind == "image" && action == "edit" && len(refs) == 0 {
 		return ErrInvalid
 	}
 	return nil
@@ -167,7 +185,7 @@ func museUsage(tx *bolt.Tx, a MuseAccount, day string) (MuseUsage, error) {
 }
 
 func (s *Store) SetMusePolicy(account string, policy MusePolicy) error {
-	for _, m := range s.MuseAccounts {
+	for _, m := range s.MuseSnapshot() {
 		if m.ID != account {
 			continue
 		}
@@ -186,11 +204,32 @@ func (s *Store) SetMusePolicy(account string, policy MusePolicy) error {
 func (s *Store) MuseReport() ([]MuseUsage, error) {
 	result := []MuseUsage{}
 	err := s.db.View(func(tx *bolt.Tx) error {
-		for _, a := range s.MuseAccounts {
-			u, err := museUsage(tx, a, time.Now().UTC().Format(time.DateOnly))
+		busy := make(map[string]bool)
+		if err := tx.Bucket([]byte("jobs")).ForEach(func(_, raw []byte) error {
+			var j struct {
+				Status   string `json:"status"`
+				Account  string `json:"upstream_auth_id"`
+				Snapshot struct {
+					Provider string `json:"provider"`
+				} `json:"snapshot"`
+			}
+			if err := json.UnmarshalNoCopy(raw, &j); err != nil {
+				return err
+			}
+			if j.Status == "running" && j.Snapshot.Provider == MuseProvider {
+				busy[j.Account] = true
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		day := time.Now().UTC().Format(time.DateOnly)
+		for _, a := range s.MuseSnapshot() {
+			u, err := museUsage(tx, a, day)
 			if err != nil {
 				return err
 			}
+			u.Running = busy[a.ID]
 			result = append(result, u)
 		}
 		return nil
@@ -205,7 +244,8 @@ func (s *Store) claimMuse(tx *bolt.Tx, j *Job, busy map[string]bool) (bool, erro
 		return true, nil
 	}
 	var best *MuseUsage
-	for _, a := range s.MuseAccounts {
+	day := time.Now().UTC().Format(time.DateOnly)
+	for _, a := range s.MuseSnapshot() {
 		if a.KeyID != j.KeyID || busy[a.ID] {
 			continue
 		}
@@ -215,12 +255,15 @@ func (s *Store) claimMuse(tx *bolt.Tx, j *Job, busy map[string]bool) (bool, erro
 			}
 			continue
 		}
-		u, err := museUsage(tx, a, time.Now().UTC().Format(time.DateOnly))
+		u, err := museUsage(tx, a, day)
 		if err != nil {
 			return false, err
 		}
 		if !u.Paused && (u.Limit == 0 || u.Used < u.Limit) && u.Used < u.Daily && (best == nil || u.Used < best.Used) {
 			best = &u
+			if u.Used == 0 {
+				break
+			}
 		}
 	}
 	if best == nil {

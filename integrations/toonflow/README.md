@@ -74,6 +74,11 @@ Khởi động lại Gateway sau khi cấu hình và cập nhật worker. Tài k
 đăng nhập trong worker phải mở được cuộc trò chuyện. Mỗi URL chỉ gán cho một
 khóa; nếu chưa gán, Gateway sẽ từ chối chế độ dùng cuộc trò chuyện có sẵn.
 
+Cửa sổ của chế độ **Tạo cuộc trò chuyện mới** tự đóng sau 30 giây rảnh, tính
+từ lúc tạo và tải video xong. Khi chọn **Dùng cuộc trò chuyện có sẵn**, worker
+giữ riêng cửa sổ của cuộc trò chuyện đã gán để dùng tiếp ở lần gửi sau. Với
+worker đang chạy riêng, đợi tác vụ hoàn tất rồi khởi động lại worker từ bản mới.
+
 Chế độ tạo cuộc trò chuyện mới là mặc định và không cần khai báo URL. Chế độ dùng
 cuộc trò chuyện có sẵn gửi thêm một mã theo dõi ngắn trong tin nhắn Muse để nhận
 diện video của lần gửi hiện tại, kể cả khi video cũ tải muộn.
@@ -97,8 +102,8 @@ PNG/JPEG, 720p ở 4/6/8 giây và 1080p ở 8 giây.
 - Toonflow có thể khôi phục tác vụ đã nhận mã từ Gateway bằng **Resume**.
   Khôi phục chỉ truy vấn tác vụ cũ. Nếu đã gửi mà chưa nhận mã tác vụ, kiểm tra
   Kho tác vụ của AI-Gateway trước khi bấm tạo lại.
-- Mask, khung đầu/cuối riêng, tham chiếu video hoặc audio, tùy chọn tạo tiếng và
-  watermark chưa có trong plugin này.
+- Mask, khung đầu/cuối riêng, tham chiếu video hoặc audio, tùy chọn thêm tiếng vào
+  video và watermark chưa có trong plugin này. Voice TTS là tác vụ riêng.
 
 ### Model văn bản
 
@@ -130,3 +135,28 @@ máy của bạn.
 
 Kiểm tra mã nguồn từ thư mục gốc của AI-Gateway bằng
 `bun test integrations/toonflow/aiGateway.test.ts`.
+
+## Điều chỉnh Muse Video và Voice trong bản tích hợp
+
+### Thời lượng tạo video Muse
+
+- Trường `museSeconds` dùng `inputNumber` (ô nhập với nút tăng/giảm) từ **0 đến 10 giây**, mặc định **10**, bước **1**. Giá trị **0** là trạng thái chưa tạo: không gửi lệnh tạo video.
+- Không khai báo nút chọn thời lượng cố định khác, tránh hai bộ điều khiển chồng nhau. Với yêu cầu hợp lệ, provider chỉ gửi `seconds` từ **1 đến 10** tới API khách hàng.
+- Muse Video hỗ trợ văn bản hoặc tối đa bảy ảnh tham chiếu trong adapter hiện tại. Chế độ tham chiếu được suy ra từ đầu vào thay vì yêu cầu chọn tay.
+- Một video dài (ví dụ 60 giây) có thể được dựng từ nhiều đoạn dài tối đa 10 giây rồi ghép lại bằng công cụ biên tập; **plugin provider này chưa tự gửi nhiều tác vụ hoặc tự ghép video**. Không tự chạy lại tác vụ có trạng thái chưa xác định để tránh phát sinh phí.
+
+**Lưu ý về giao diện:** phiên bản biểu mẫu ToonFlow hiện tại chưa đăng ký `ElSlider`, vì vậy trường `slider` chỉ hiển thị nhãn. `inputNumber` là điều khiển khả dụng không đòi hỏi sửa mã nguồn ToonFlow.
+
+### Voice / Audio trong giao diện nhà cung cấp
+
+- Trong cửa sổ chỉnh sửa nhà cung cấp AI-Gateway có thêm dòng **Voice / Audio — chưa có model TTS được xác minh**. Đây là **mục trạng thái không có quyền tạo media**, không phải mô hình thật. Không gửi tác vụ khi người dùng chọn mục này.
+- Kết nối Gemini TTS hoặc xAI TTS trong Gateway, cấp route Voice cho khóa khách hàng rồi nhập **ID route Voice TTS** vào cấu hình Toonflow. Chọn **AI-Gateway · Voice TTS** khi tạo giọng.
+- Plugin kiểm tra quyền và định dạng qua `GET /v1/tenant/capabilities` trước khi gửi yêu cầu. Gemini TTS xuất WAV. xAI TTS mặc định xuất MP3 và cũng hỗ trợ WAV.
+- API tạo nhạc vẫn chưa có adapter được xác minh và không được bật.
+
+### Cấu hình mới và tính tương thích
+
+- Plugin dùng ô **Địa chỉ AI-Gateway** để kết nối Local hoặc HTTPS Proxy. Khóa khách hàng `agw_` được nhập trong Toonflow, không đưa vào source.
+- Node **AI-Gateway · Video** hỗ trợ tùy chọn trò chuyện Muse; node **Google Veo** chọn route Vertex phù hợp đã cấp quyền.
+- Khi dùng Voice TTS, nhập **ID route Voice TTS đã xác minh** của khóa khách hàng. Mục trạng thái Voice mặc định bị vô hiệu hóa; không có route hợp lệ sẽ không phát tác vụ.
+- Dữ liệu tác vụ Resume lưu cả địa chỉ Gateway để ngăn lấy nhầm kết quả ở server khác.

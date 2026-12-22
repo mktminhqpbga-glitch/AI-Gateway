@@ -176,7 +176,7 @@ export function TenantTaskPanel({ users, keys, initialUser = '', openLogs }: { u
         <label>Tìm ID / model / provider<input value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} placeholder="Nhập nội dung tìm kiếm…" /></label>
         <label>Khách hàng<select aria-label="Khách hàng" value={user} onChange={(event) => { setUser(event.target.value); setKey(''); setPage(0); }}><option value="">Tất cả</option>{users.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label>API Key<select aria-label="API Key" value={key} onChange={(event) => { setKey(event.target.value); setPage(0); }}><option value="">Tất cả</option>{keys.filter((item) => !user || item.user_id === user).map((item) => <option key={item.id} value={item.id}>{item.name || item.prefix}</option>)}</select></label>
-        <label>Loại<select aria-label="Loại" value={kind} onChange={(event) => { setKind(event.target.value); setPage(0); }}><option value="">Tất cả</option><option value="text">Văn bản</option><option value="image">Ảnh</option><option value="video">Video</option></select></label>
+        <label>Loại<select aria-label="Loại" value={kind} onChange={(event) => { setKind(event.target.value); setPage(0); }}><option value="">Tất cả</option><option value="text">Văn bản</option><option value="image">Ảnh</option><option value="video">Video</option><option value="voice">Voice</option></select></label>
         <label>Trạng thái<select aria-label="Trạng thái" value={status} onChange={(event) => { setStatus(event.target.value); setPage(0); }}><option value="">Tất cả</option>{Object.entries(states).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       </div>
       <p className={styles.hint}>Kho tác vụ của tất cả tài khoản API tenant, phân trang từ CLI. Tác vụ của API legacy ngoài tenant chưa được ghi vào kho này.</p>
@@ -186,7 +186,7 @@ export function TenantTaskPanel({ users, keys, initialUser = '', openLogs }: { u
       <div className={styles.taskGrid}>
         {selected.map((task) => (
           <article className={styles.taskCard} key={task.id}>
-            <div className={styles.cardTop}><span>{{text:'Văn bản',image:'Hình ảnh',video:'Video'}[task.type]||task.type}</span><span className={styles.status} data-status={task.status}>{states[task.status]||task.status}</span></div>
+            <div className={styles.cardTop}><span>{{text:'Văn bản',image:'Hình ảnh',video:'Video',voice:'Voice'}[task.type]||task.type}</span><span className={styles.status} data-status={task.status}>{states[task.status]||task.status}</span></div>
             <h3 title={task.model}>{task.model}</h3>
             <div className={styles.cardMeta}>
               <span title={users.find(item=>item.id===task.user_id)?.name||task.user_id}>{users.find(item=>item.id===task.user_id)?.name||task.user_id||'—'}</span>

@@ -3,7 +3,11 @@ package tenantcli
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/gin-gonic/gin"
 )
 
 func TestTenantAccountCreateAtomicModelsAndKey(t *testing.T) {
@@ -70,7 +74,7 @@ func TestTenantAccountCreateRollbackOnInvalidConfiguration(t *testing.T) {
 func TestTenantTaskWarehousePaginationAndSummary(t *testing.T) {
 	s := openTest(t)
 	u, identity, _ := seedTest(t, s)
-	if err := s.SetUserQuota(u.ID, 1000); err != nil {
+	if err := s.SetUserQuota(u.ID, 1000, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetKeyQuota(identity.Key.ID, 1000); err != nil {
@@ -104,5 +108,94 @@ func TestTenantTaskWarehousePaginationAndSummary(t *testing.T) {
 	}
 	if _, _, err := s.QueryTasks(TaskFilter{Limit: 101}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("unbounded query permitted: %v", err)
+	}
+}
+
+func TestUnlimitedTenantCreditAppliesOnlyToSelectedAccountAndActiveKeys(t *testing.T) {
+	store := openTest(t)
+	user, identity, secret := seedTest(t, store)
+	activeKey, _, err := store.IssueKey(user.ID, 7, 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revokedKey, _, err := store.IssueKey(user.ID, 6, 18)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RevokeKey(revokedKey.ID); err != nil {
+		t.Fatal(err)
+	}
+	other, err := store.CreateUser("Other account", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey, _, err := store.IssueKey(other.ID, 20, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body := []byte(`{"prompt":"offline test"}`)
+	if _, err := store.Submit(identity, "codex-text", "text", "generate", "existing-credit-job", body); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetUserQuota(user.ID, 1, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Submit(identity, "codex-text", "text", "generate", "unlimited-credit-job", body); !errors.Is(err, ErrQuota) {
+		t.Fatalf("expected monthly quota rejection, got %v", err)
+	}
+	if err := store.SetKeyQuota(identity.Key.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	router := gin.New()
+	NewAPI(store, nil).AdminRoutes(router.Group("/admin"))
+	for range 2 {
+		req := httptest.NewRequest(http.MethodPost, "/admin/users/"+user.ID+"/quota/unlimited", nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("unlimited action returned %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+	got, err := store.Authenticate(secret)
+	if err != nil || got.User.MonthlyLimit != 0 || got.Key.MonthlyLimit != 0 ||
+		got.Key.RequestsPerMinute != identity.Key.RequestsPerMinute {
+		t.Fatal("the original key did not gain unlimited monthly credit")
+	}
+	if used := store.Usage(user.ID, identity.Key.ID); used != 2 {
+		t.Fatalf("existing reservation changed: %d", used)
+	}
+	if _, err := store.Submit(identity, "codex-text", "text", "generate", "unlimited-credit-job", body); err != nil {
+		t.Fatalf("the existing key is still blocked: %v", err)
+	}
+	keys, err := store.Keys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range keys {
+		switch key.ID {
+		case activeKey.ID:
+			if key.MonthlyLimit != 0 || key.RequestsPerMinute != 12 {
+				t.Fatalf("other active key has wrong limits: %+v", key)
+			}
+		case revokedKey.ID:
+			if key.MonthlyLimit != 6 || key.Status == "active" {
+				t.Fatalf("revoked key was changed: %+v", key)
+			}
+		case otherKey.ID:
+			if key.MonthlyLimit != 20 || key.RequestsPerMinute != 24 {
+				t.Fatalf("unrelated account's key changed: %+v", key)
+			}
+		}
+	}
+	users, err := store.Users()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, customer := range users {
+		if customer.ID == other.ID && customer.MonthlyLimit != 50 {
+			t.Fatalf("unrelated customer was changed: %+v", customer)
+		}
 	}
 }
