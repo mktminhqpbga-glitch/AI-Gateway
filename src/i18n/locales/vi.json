@@ -15,14 +15,20 @@
     "fork": "Chuyển câu trả lời sang phòng mới",
     "pin": "Ghim hoặc bỏ ghim",
     "restore": "Khôi phục",
-    "hint": "Hỏi Muse, kéo thả tệp hoặc gọi @nhân_viên. Hội thoại giữ tài khoản Muse đã chọn. Nội dung lưu tối đa 72 giờ theo chính sách tác vụ.",
+    "hint": "Nhập yêu cầu hoặc gọi @nhân_viên. Nội dung tác vụ được lưu tối đa 72 giờ.",
     "attach": "Đính kèm",
     "mode": "Chế độ",
     "text": "Trò chuyện",
     "image": "Tạo ảnh",
     "video": "Tạo video",
     "approve": "Duyệt và giao việc",
-    "expired": "Nội dung đã hết hạn"
+    "expired": "Nội dung đã hết hạn",
+    "gateway": "Dùng AI đã kết nối với Gateway",
+    "scope": "Dùng phiên quản trị và lịch sử chung của quản trị viên. Để mở phòng và tài khoản Muse riêng của khách hàng, nhập khóa bên dưới.",
+    "denied": "Khóa khách hàng không hợp lệ, hết hạn hoặc bị thu hồi. Nhập khóa agw_ hoặc dùng phiên quản trị bên trên.",
+    "adminDenied": "Không thể mở danh mục Gateway. Hãy đăng nhập lại bằng khóa quản trị.",
+    "noFiles": "Model này chưa hỗ trợ đính kèm trong hội thoại.",
+    "voice": "Tạo giọng nói"
   },
   "agent": {
     "desk": {

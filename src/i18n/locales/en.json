@@ -15,14 +15,20 @@
     "fork": "Move answer to a new draft",
     "pin": "Toggle pin",
     "restore": "Restore",
-    "hint": "Ask Muse, drop files or mention @staff. The Muse account stays fixed. Task content expires within 72 hours.",
+    "hint": "Enter a request or mention @staff. Task content expires within 72 hours.",
     "attach": "Attach",
     "mode": "Mode",
     "text": "Chat",
     "image": "Create image",
     "video": "Create video",
     "approve": "Approve and assign",
-    "expired": "Content expired"
+    "expired": "Content expired",
+    "gateway": "Use connected Gateway models",
+    "scope": "Use the management session and shared admin history. Enter a customer key below to open its rooms and Muse accounts.",
+    "denied": "Invalid, expired or revoked customer key. Enter an agw_ key or use the management session above.",
+    "adminDenied": "Sign in again with a management key to open the Gateway catalog.",
+    "noFiles": "Attachments are unavailable for this model in chat.",
+    "voice": "Generate speech"
   },
   "agent": {
     "desk": {

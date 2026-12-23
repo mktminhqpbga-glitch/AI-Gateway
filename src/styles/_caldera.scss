@@ -1,0 +1,127 @@
+// Shared by the management shell and the standalone tenant console.
+// Inline local subsets so the installed UI never needs a font server.
+@mixin face($family, $file, $weight) {
+  @font-face {
+    font-family: $family;
+    font-display: swap;
+    font-weight: $weight;
+    src: url('@fontsource/#{$file}-normal.woff2?inline') format('woff2');
+  }
+}
+
+@include face('DM Sans', 'dm-sans/files/dm-sans-latin-500', 500);
+@include face('DM Sans Extended', 'dm-sans/files/dm-sans-latin-ext-500', 500);
+@include face('Vietnamese', 'be-vietnam-pro/files/be-vietnam-pro-vietnamese-500', 500);
+@include face('Anton', 'anton/files/anton-latin-400', 400);
+@include face('Anton Vietnamese', 'anton/files/anton-vietnamese-400', 400);
+@include face('Anton Extended', 'anton/files/anton-latin-ext-400', 400);
+
+:root {
+  --ember: #fc5000;
+  --obsidian: #070607;
+  --limestone: #f7f6f2;
+  --pumice: #e2e2df;
+  --plasma: #524ae9;
+  --sulfur: #f5f28e;
+  --display-face: 'Anton', 'Anton Vietnamese', 'Anton Extended', Impact, 'Arial Narrow', sans-serif;
+  --body-face: 'DM Sans', 'Vietnamese', 'DM Sans Extended', system-ui, sans-serif;
+  --card-radius: clamp(22px, 2.6vw, 40px);
+  --panel-radius: 20px;
+  --control-radius: 16px;
+  --pill-radius: 800px;
+  --accent-ink: #9c3100;
+}
+
+:root[data-theme='dark'] {
+  --accent-ink: #ff9b67;
+}
+
+body {
+  font: 500 15px/1.5 var(--body-face);
+  accent-color: var(--accent-ink);
+}
+
+::selection {
+  color: var(--obsidian);
+  background: var(--sulfur);
+}
+
+// Leave dense tables, code, user content and the embedded editors at their native scales.
+.main-content .page-transition__layer h1,
+.tg-app .tg-top h1 {
+  font: 400 clamp(32px, 3.45vw, 56px)/1.18 var(--display-face);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.main-content .page-transition__layer h2,
+.tg-main h2 {
+  font: 400 clamp(21px, 1.65vw, 28px)/1.25 var(--display-face);
+  letter-spacing: 0.015em;
+}
+
+body :is(button, a, summary, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 3px;
+}
+
+body .btn {
+  border-radius: var(--pill-radius);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+body .btn.btn-primary {
+  color: var(--obsidian);
+  background: var(--ember);
+  border-color: transparent;
+  &:enabled:hover {
+    background: var(--primary-hover);
+    color: var(--obsidian);
+    border-color: transparent;
+  }
+}
+
+body .btn.btn-secondary {
+  color: var(--text-primary);
+  border-color: var(--border-hover);
+  background: var(--bg-primary);
+  &:enabled:hover {
+    background: var(--text-primary);
+    color: var(--bg-primary);
+  }
+}
+
+body .card {
+  border-radius: var(--card-radius);
+  border-color: transparent;
+  padding: clamp(16px, 2vw, 32px);
+}
+
+body .card-header .title,
+body .modal-header h2 {
+  font: 400 23px/1.25 var(--display-face);
+  letter-spacing: 0.02em;
+}
+
+body .modal {
+  border-radius: var(--card-radius);
+  box-shadow: none;
+  background: var(--bg-primary);
+}
+
+body .item-row {
+  border-radius: var(--panel-radius);
+}
+
+body .input,
+body textarea {
+  border-radius: var(--control-radius);
+}
+
+body .status-badge,
+body .pill {
+  border-radius: var(--pill-radius);
+}

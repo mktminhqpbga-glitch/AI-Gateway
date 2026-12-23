@@ -33,7 +33,9 @@ export function Preview({ client, id }: { client: Client; id: string }) {
     );
   return (
     <>
-      {asset.type.startsWith('video/') ? (
+      {asset.type.startsWith('audio/') ? (
+        <audio controls src={asset.url} />
+      ) : asset.type.startsWith('video/') ? (
         <video controls src={asset.url} />
       ) : (
         <img alt={id} src={asset.url} />

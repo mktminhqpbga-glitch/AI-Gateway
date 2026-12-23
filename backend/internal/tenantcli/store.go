@@ -683,7 +683,7 @@ func (s *Store) submitBound(identity *Identity, modelID, kind, action, requestKe
 			job = old
 			return nil
 		}
-		m, e := load[Model](tx, "models", []byte(modelID))
+		m, e := load[Model](tx, routeBucket(currentKey), []byte(modelID))
 		if e != nil || !m.Enabled || m.Kind != kind {
 			return ErrForbidden
 		}
@@ -973,7 +973,7 @@ func (s *Store) Claim() (*Job, error) {
 			if e != nil || !keyActive(k) {
 				continue
 			}
-			m, e := load[Model](tx, "models", []byte(j.ModelID))
+			m, e := load[Model](tx, routeBucket(k), []byte(j.ModelID))
 			if e != nil || !m.Enabled {
 				continue
 			}

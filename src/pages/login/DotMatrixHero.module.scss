@@ -2,7 +2,7 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: var(--login-bg);
+  background: var(--plasma) url('../../assets/caldera-field.svg') center / cover;
   isolation: isolate;
 }
 
@@ -31,19 +31,18 @@
 .title {
   position: absolute;
   z-index: 1;
-  right: clamp(32px, 7%, 96px);
-  bottom: clamp(40px, 11%, 120px);
-  max-width: calc(100% - 64px);
+  left: clamp(24px, 6%, 70px);
+  bottom: 7%;
+  max-width: 88%;
   margin: 0;
-  color: var(--login-title);
-  font-size: clamp(26px, 2.6vw, 48px);
-  font-weight: 700;
-  line-height: 1.15;
-  letter-spacing: -0.01em;
-  text-align: right;
-  text-shadow:
-    0 0 18px var(--login-bg),
-    0 0 6px var(--login-bg);
+  font: 400 clamp(52px, 7.8vw, 140px)/1.03 var(--display-face);
+  text-transform: uppercase;
+  letter-spacing: .02em;
+  color: var(--obsidian);
+  text-wrap: balance;
+  background: var(--ember);
+  padding: 0.14em 0.2em 0.2em;
+  border-radius: .25em;
   opacity: 0;
   animation: heroTitleIn 0.6s var(--ease-out-strong) 0.4s forwards;
 }
@@ -51,6 +50,9 @@
 // 移动端顶部横幅：顶端轻压（让品牌栏文字更清晰），下半段淡入底色衔接表单；
 // 标语让位给表单标题，不在横幅中出现
 @media (max-width: $breakpoint-mobile) {
+  .hero {
+    mask-image: linear-gradient(transparent, #000 34%, transparent 87%);
+  }
   .canvas {
     -webkit-mask-image: linear-gradient(
       to bottom,

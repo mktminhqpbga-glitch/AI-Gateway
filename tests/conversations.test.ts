@@ -78,3 +78,52 @@ it('only sends thread identifiers to the tenant endpoint on opt-in', async () =>
     globalThis.fetch = prior;
   }
 });
+
+it('lists models across providers by capability and only exposes supported attachments', async () => {
+  const { chatModels, acceptsAttachments } = await import('../src/features/conversations/threads');
+  const routes = ['text', 'image', 'video', 'voice'].map((type) => ({
+    id: type,
+    type,
+    provider: 'other',
+    tenant_generation_available: true,
+    reference_upload_available: type === 'image',
+  }));
+  const models = chatModels([
+    ...routes,
+    { ...routes[0], id: 'other', provider: 'another' },
+    { ...routes[0], id: 'disabled', tenant_generation_available: false },
+  ]);
+  expect(models.map(modeFor)).toEqual(['text', 'text', 'image', 'video', 'voice']);
+  expect(models.map((m) => m.id)).not.toContain('disabled');
+  expect(models.filter(acceptsAttachments).map((m) => m.id)).toEqual(['image']);
+});
+
+it('keeps management requests isolated and reports an invalid customer key', async () => {
+  const prior = globalThis.fetch;
+  const urls: string[] = [];
+  try {
+    globalThis.fetch = Object.assign(
+      async (url: string, options: RequestInit) => {
+        urls.push(url);
+        const admin = url.includes('/management/');
+        expect(new Headers(options.headers).get('Authorization')).toBe(
+          admin ? 'Bearer admin' : 'Bearer bad'
+        );
+        expect(options.redirect).toBe('error');
+        return new Response(null, { status: admin ? 204 : 401 });
+      },
+      { preconnect: prior.preconnect }
+    );
+    const signal = new AbortController().signal;
+    await createAgentClient('http://localhost', 'admin', true).syncCatalog(signal);
+    const tenant = createAgentClient('http://localhost', 'bad');
+    await tenant.syncCatalog(signal);
+    await expect(tenant.conversations(signal)).rejects.toMatchObject({ status: 401 });
+    expect(urls).toEqual([
+      'http://localhost/v0/management/tenants/workspace/open',
+      'http://localhost/v1/tenant/conversations',
+    ]);
+  } finally {
+    globalThis.fetch = prior;
+  }
+});

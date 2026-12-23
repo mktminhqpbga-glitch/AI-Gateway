@@ -2,6 +2,8 @@ import type { Directory, Room, Transcript } from '../conversations/threads';
 import { readFrames, type Frame, type Project, type Tool, type ToolResult } from './projects';
 import type { Team } from './team';
 export type AgentModel = {
+  label?: string;
+  default?: boolean;
   id: string;
   provider: string;
   muse_operation?: string;
@@ -25,24 +27,32 @@ export type Job = {
     data?: { media_id?: string }[];
     choices?: { message?: { content?: string } }[];
     media_id?: string;
+    mime?: string;
     url?: string;
   };
 };
 
 const activeStates = new Set(['queued', 'running', 'dispatching', 'resuming']);
 
-export function createAgentClient(origin: string, key: string) {
+export class GatewayError extends Error {
+  constructor(public readonly status: number) {
+    super(`Gateway HTTP ${status}`);
+  }
+}
+
+export function createAgentClient(origin: string, key: string, management = false) {
+  const prefix = management ? '/v0/management/tenants/workspace' : '/v1/tenant';
   async function request(path: string, signal?: AbortSignal, options: RequestInit = {}) {
     const headers = new Headers(options.headers);
     headers.set('Authorization', `Bearer ${key}`);
-    const response = await fetch(`${origin}/v1/tenant${path}`, {
+    const response = await fetch(`${origin}${prefix}${path}`, {
       ...options,
       signal,
       headers,
       cache: 'no-store',
       redirect: 'error',
     });
-    if (!response.ok) throw new Error(`Gateway HTTP ${response.status}`);
+    if (!response.ok) throw new GatewayError(response.status);
     return response;
   }
 
@@ -56,6 +66,9 @@ export function createAgentClient(origin: string, key: string) {
     });
   const projectPath = (id: string) => '/projects/' + encodeURIComponent(id);
   return {
+    async syncCatalog(signal: AbortSignal) {
+      if (management) await request('/open', signal, { method: 'POST' });
+    },
     async conversations(signal: AbortSignal): Promise<Directory> {
       return (await request('/conversations', signal)).json();
     },
@@ -190,7 +203,7 @@ export function createAgentClient(origin: string, key: string) {
     },
     async submit(
       model: string,
-      kind: 'text' | 'image' | 'video',
+      kind: 'text' | 'image' | 'video' | 'voice',
       body: unknown,
       employee = '',
       edit = false,

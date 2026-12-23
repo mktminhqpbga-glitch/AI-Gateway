@@ -303,6 +303,7 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 	}
 	group := mgmt.Group("/tenants")
 	s.tenantAPI.AdminRoutes(group)
+	s.tenantAPI.WorkspaceRoutes(group.Group("/workspace"), s.workspaceModels)
 	if mgmt.BasePath() == "/v8/management" {
 		group.POST("/muse-http/accounts/import/:key", s.importMuseAccounts)
 		group.PUT("/muse-http/accounts/:id", func(c *gin.Context) {
@@ -548,4 +549,49 @@ func (s *Server) addTenantAdminRoutes(mgmt *gin.RouterGroup) {
 // tenantManagementLink is shown alongside the existing management panel.
 func tenantManagementLink() string {
 	return strings.TrimSpace("/management/tenants/")
+}
+
+// workspaceModels derives executable routes from the live CLI catalog. Keep
+// direct Muse sessions scoped to their owner, even in the management UI.
+func (s *Server) workspaceModels(ctx context.Context) ([]tenantcli.Model, error) {
+	entries, err := s.tenantCoreCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	models := make([]tenantcli.Model, 0, len(entries))
+	for _, entry := range entries {
+		id, _ := entry["id"].(string)
+		provider, _ := entry["owned_by"].(string)
+		if id == "" || id == museVideoModel || tenantcli.MuseKind(id) != "" || provider == tenantcli.MuseProvider {
+			continue
+		}
+		if provider == "" {
+			provider = "CLI"
+		}
+		m := tenantcli.Model{UpstreamModel: id, Provider: provider, Kind: "video", PricingUnit: "request"}
+		switch {
+		case s.tenantCatalogVoiceAvailable(entry):
+			m.Kind = "voice"
+		case tenantImageEndpointSupportsModel(id):
+			m.Kind = "image"
+		case s.tenantVideoAvailable(ctx, m):
+			if isTenantVeoModel(m) {
+				m.Provider = "vertex"
+			}
+		case tenantcli.IsVertexVeoModel(id) || tenantVideoEndpointSupportsModel(provider, id) || tenantVoiceRouteAvailable(provider, id):
+			continue
+		default:
+			m.Kind = "text"
+		}
+		models = append(models, m)
+	}
+	if s.tenantMuseVideoPlugin() != nil {
+		models = append(models, tenantcli.Model{UpstreamModel: museVideoModel, Provider: museVideoProvider, Kind: "video"})
+	}
+	if s.museDirect != nil {
+		for _, id := range []string{"muse-http-chat", "muse-http-image", "muse-http-video", "muse-http-video-edit", "muse-http-video-extend"} {
+			models = append(models, tenantcli.Model{UpstreamModel: id, Provider: tenantcli.MuseProvider, Kind: tenantcli.MuseKind(id)})
+		}
+	}
+	return models, nil
 }

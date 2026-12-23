@@ -13,11 +13,13 @@ import {
 } from '@/components/ui/icons';
 import { useAuthStore } from '@/stores';
 import { resolveTenantOrigin } from '../tenant/tenantApi';
-import { createAgentClient, type AgentModel } from '../agent/agentApi';
+import { createAgentClient, GatewayError, type AgentModel } from '../agent/agentApi';
 import { Preview } from '../agent/Output';
 import { parseDirector, type FlowNode } from '../agent/projects';
 import type { Member } from '../agent/team';
 import {
+  acceptsAttachments,
+  chatModels,
   answer,
   contextOf,
   mentions,
@@ -62,30 +64,90 @@ export function ConversationsPage() {
     <Connection key={session.rev} origin={resolveTenantOrigin(apiBase, window.location.origin)} />
   );
 }
+function ModelPicker({
+  models,
+  value,
+  choose,
+}: {
+  models: AgentModel[];
+  value: string;
+  choose: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  const groups = new Map<string, AgentModel[]>();
+  for (const m of models) {
+    if (!groups.has(m.provider)) groups.set(m.provider, []);
+    groups.get(m.provider)!.push(m);
+  }
+  return (
+    <label>
+      {t('agent.chooseModel')}
+      <select value={value} onChange={(e) => choose(e.target.value)} disabled={!models.length}>
+        {!value && (
+          <option value="" disabled>
+            {t(models.length ? 'agent.chooseModel' : 'agent.noModels')}
+          </option>
+        )}
+        {[...groups].map(([provider, entries]) => (
+          <optgroup key={provider} label={provider}>
+            {entries.map((m) => (
+              <option key={m.id} value={m.id}>
+                {provider} · {m.label || m.id} · {t('threads.' + modeFor(m))}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    </label>
+  );
+}
 function Connection({ origin }: { origin: string }) {
   const { t } = useTranslation();
   const [secret, setSecret] = useState('');
-  const [key, setKey] = useState('');
-  const client = useMemo(() => createAgentClient(origin, key), [origin, key]);
+  const managementKey = useAuthStore((s) => s.managementKey);
+  const [session, setSession] = useState<{ key: string; management: boolean }>();
+  const [failure, setFailure] = useState('');
+  const disconnect = useCallback((reason = '') => {
+    setFailure(reason);
+    setSession(undefined);
+  }, []);
+  const client = useMemo(
+    () => session && createAgentClient(origin, session.key, session.management),
+    [origin, session]
+  );
   return (
     <div className={base.page}>
       <header className={styles.top}>
         <h1>{t('nav.conversations')}</h1>
-        {key && <button onClick={() => setKey('')}>{t('threads.disconnect')}</button>}
+        {client && <button onClick={() => disconnect()}>{t('threads.disconnect')}</button>}
       </header>
-      {!key ? (
+      {!client ? (
         <form
           className={styles.connect}
           onSubmit={(e) => {
             e.preventDefault();
             if (origin && secret.trim()) {
-              setKey(secret.trim());
+              const key = secret.trim().replace(/^Bearer\s+/i, '');
+              if (key === managementKey) setFailure(t('threads.denied'));
+              else setSession({ key, management: false });
               setSecret('');
             }
           }}
         >
-          <IconBot size={32} />
           <h2>{t('agent.startConversation')}</h2>
+          {failure && <small role="alert">{failure}</small>}
+          <button
+            type="button"
+            className={styles.primary}
+            disabled={!origin || !managementKey}
+            onClick={() => {
+              setSecret('');
+              setSession({ key: managementKey, management: true });
+            }}
+          >
+            {t('threads.gateway')}
+          </button>
+          <small>{t('threads.scope')}</small>
           <label>
             {t('agent.key')}
             <input
@@ -96,17 +158,23 @@ function Connection({ origin }: { origin: string }) {
               onChange={(e) => setSecret(e.target.value)}
             />
           </label>
-          <button className={styles.primary} disabled={!origin || !secret.trim()}>
-            {t('agent.connect')}
-          </button>
+          <button disabled={!origin || !secret.trim()}>{t('agent.connect')}</button>
         </form>
       ) : (
-        <Workspace client={client} />
+        <Workspace client={client} disconnect={disconnect} management={!!session?.management} />
       )}
     </div>
   );
 }
-function Workspace({ client }: { client: Client }) {
+function Workspace({
+  client,
+  disconnect,
+  management,
+}: {
+  client: Client;
+  disconnect: (reason: string) => void;
+  management: boolean;
+}) {
   const { t } = useTranslation();
   const [index, setIndex] = useState<Directory>({ data: [], accounts: [] });
   const [models, setModels] = useState<AgentModel[]>([]);
@@ -114,6 +182,8 @@ function Workspace({ client }: { client: Client }) {
   const [error, setError] = useState('');
   const [selected, setSelected] = useState('');
   const [search, setSearch] = useState('');
+  const [choice, setChoice] = useState('');
+  const chosen = choice ? models.find((m) => m.id === choice) : models[0];
   const [account, setAccount] = useState('');
   const [trash, setTrash] = useState(false);
   const [draft, setDraft] = useState('');
@@ -121,31 +191,36 @@ function Workspace({ client }: { client: Client }) {
   const [working, setWorking] = useState(false);
   const [ready, setReady] = useState(false);
   const revision = useRef(0);
-  const reload = useCallback(async () => {
-    const rev = ++revision.current;
-    try {
-      const signal = timeout();
-      const [data, list, profiles] = await Promise.all([
-        client.conversations(signal),
-        client.models(signal),
-        client.getTeam(signal),
-      ]);
-      if (rev !== revision.current) return;
-      setIndex(data);
-      setModels(
-        list
-          .filter(modeFor)
-          .sort((a, b) => Number(b.provider === 'muse-http') - Number(a.provider === 'muse-http'))
-      );
-      setTeam(profiles.members || []);
-      setError('');
-      setReady(true);
-    } catch (e) {
-      if (rev === revision.current) setError(message(e));
-    }
-  }, [client]);
+  const reload = useCallback(
+    async (sync = false) => {
+      const rev = ++revision.current;
+      try {
+        const signal = timeout();
+        if (sync) await client.syncCatalog(signal);
+        const [data, list, profiles] = await Promise.all([
+          client.conversations(signal),
+          client.models(signal),
+          client.getTeam(signal),
+        ]);
+        if (rev !== revision.current) return;
+        setIndex(data);
+        setModels(chatModels(list));
+        setTeam(profiles.members || []);
+        setError('');
+        setReady(true);
+      } catch (e) {
+        if (rev !== revision.current) return;
+        if (e instanceof GatewayError && (e.status === 401 || e.status === 403)) {
+          disconnect(t(management ? 'threads.adminDenied' : 'threads.denied'));
+          return;
+        }
+        setError(message(e));
+      }
+    },
+    [client, disconnect, management, t]
+  );
   useEffect(() => {
-    void reload();
+    void reload(true);
     const activeRevision = revision;
     return () => {
       activeRevision.current++;
@@ -174,6 +249,19 @@ function Workspace({ client }: { client: Client }) {
       setWorking(false);
     }
   }
+  if (!ready)
+    return (
+      <section className={styles.connect}>
+        {error ? (
+          <>
+            <p role="alert">{error}</p>
+            <button onClick={() => void reload(true)}>{t('agent.studio.refresh')}</button>
+          </>
+        ) : (
+          <p role="status">{t('common.loading')}</p>
+        )}
+      </section>
+    );
   const current = index.data.find((r) => r.id === selected);
   return (
     <>
@@ -196,7 +284,7 @@ function Workspace({ client }: { client: Client }) {
             <button
               title={t('agent.studio.refresh')}
               aria-label={t('agent.studio.refresh')}
-              onClick={() => void reload()}
+              onClick={() => void reload(true)}
             >
               <IconRefreshCw size={16} />
             </button>
@@ -244,10 +332,12 @@ function Workspace({ client }: { client: Client }) {
               onSubmit={(e) => {
                 e.preventDefault();
                 const data = new FormData(e.currentTarget);
+                if (!chosen) return;
                 void save({
+                  model: chosen.id,
                   title: String(data.get('title')).trim() || t('threads.new'),
                   project: String(data.get('project')),
-                  account,
+                  account: chosen.provider === 'muse-http' ? account : '',
                 });
               }}
             >
@@ -259,19 +349,37 @@ function Workspace({ client }: { client: Client }) {
                 {t('agent.studio.project')}
                 <input name="project" maxLength={36} />
               </label>
-              <label>
-                {t('threads.account')}
-                <select value={account} onChange={(e) => setAccount(e.target.value)}>
-                  <option value="">{t('threads.auto')}</option>
-                  {index.accounts.map((a) => (
-                    <option key={a.id} disabled={a.paused} value={a.id}>
-                      {accountInfo(a)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <ModelPicker
+                models={models}
+                value={chosen?.id ?? ''}
+                choose={(id) => {
+                  setChoice(id);
+                  setAccount('');
+                }}
+              />
+              {!models.length && <small>{t('agent.noModels')}</small>}
+              {chosen?.provider === 'muse-http' && (
+                <label>
+                  {t('threads.account')}
+                  <select value={account} onChange={(e) => setAccount(e.target.value)}>
+                    <option value="">{t('threads.auto')}</option>
+                    {index.accounts.map((a) => (
+                      <option key={a.id} disabled={a.paused} value={a.id}>
+                        {accountInfo(a)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {draft && <blockquote>{draft.slice(0, 180)}</blockquote>}
-              <button className={styles.primary} disabled={working || !ready}>
+              <button
+                className={styles.primary}
+                disabled={
+                  working ||
+                  !chosen ||
+                  (!!account && !index.accounts.some((a) => a.id === account && !a.paused))
+                }
+              >
                 {t('agent.createRoom')}
               </button>
             </form>
@@ -362,8 +470,13 @@ function RoomView({
   const [data, setData] = useState<Transcript>();
   const [error, setError] = useState('');
   const [text, setText] = useState(draft);
-  const [mode, setMode] = useState<Mode>('text');
-  const [modelId, setModelId] = useState('');
+  const first =
+    models.find((m) => m.id === initial.model) ??
+    (initial.account
+      ? models.find((m) => m.provider === 'muse-http' && m.type === 'text')
+      : models[0]);
+  const [mode, setMode] = useState<Mode>(first ? modeFor(first) || 'text' : 'text');
+  const [modelId, setModelId] = useState(initial.model || first?.id || '');
   const [files, setFiles] = useState<File[]>([]);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [director, setDirector] = useState('');
@@ -379,7 +492,8 @@ function RoomView({
   const last = turns[turns.length - 1];
   const busy = pending(last);
   const available = models.filter((m) => modeFor(m) === mode);
-  const model = available.find((m) => m.id === modelId) ?? available[0];
+  const model = available.find((m) => m.id === modelId);
+  const canAttach = acceptsAttachments(model);
   const members = team.filter((m) => models.some((a) => a.id === m.model && a.type === 'text'));
   const account = accounts.find((a) => a.id === room.account);
   const refresh = () => setTick((n) => n + 1);
@@ -423,12 +537,16 @@ function RoomView({
   }
   function changeMode(value: Mode) {
     setMode(value);
-    setModelId('');
+    setModelId(models.find((m) => modeFor(m) === value)?.id || '');
     resetAttachments();
     setPlan([]);
   }
   function attach(list: FileList | null) {
     if (!list?.length) return;
+    if (!canAttach) {
+      setError(t('threads.noFiles'));
+      return;
+    }
     const next = [...files, ...Array.from(list)];
     if (next.length > 8) {
       setError(t('threads.limits'));
@@ -474,7 +592,7 @@ function RoomView({
       if (
         !validFiles(mode, files, assets) ||
         ((files.length || assets.length) &&
-          (action !== 'send' || assigned.length > 0 || model?.provider !== 'muse-http'))
+          (action !== 'send' || assigned.length > 0 || !canAttach))
       ) {
         setError(t('threads.limits'));
         return;
@@ -497,12 +615,12 @@ function RoomView({
           : model;
         if (!chosen) throw Error(t('agent.missingModels'));
         const history =
-          (chosen.provider !== 'muse-http' || step.employee) && context
+          chosen.type === 'text' && (chosen.provider !== 'muse-http' || step.employee) && context
             ? 'Earlier conversation:\n' + context + '\n\nRequest:\n'
             : '';
         const id = await client.submit(
           chosen.id,
-          chosen.type as 'text' | 'video' | 'image',
+          chosen.type as 'text' | 'video' | 'image' | 'voice',
           {
             prompt: step.task,
             conversation_context: history + planInstruction || undefined,
@@ -546,20 +664,27 @@ function RoomView({
   }
   function media(a: Asset) {
     const video = a.mime === 'video/mp4';
+    const nextMode = video ? 'extend' : 'video';
+    const target = models.find((m) => modeFor(m) === nextMode && acceptsAttachments(m));
+    if (a.mime.startsWith('audio/'))
+      return <Preview key={a.media_id} client={client} id={a.media_id} />;
     return (
       <div className={styles.media} key={a.media_id}>
         {video || a.mime.startsWith('image/') ? (
           <>
             <Preview client={client} id={a.media_id} />
-            <button
-              onClick={() => {
-                changeMode(video ? 'extend' : 'video');
-                setAssets([a]);
-              }}
-            >
-              {video ? t('threads.extend') : t('threads.use')}
-            </button>
-            {video && (
+            {target && (
+              <button
+                onClick={() => {
+                  changeMode(nextMode);
+                  setModelId(target.id);
+                  setAssets([a]);
+                }}
+              >
+                {video ? t('threads.extend') : t('threads.use')}
+              </button>
+            )}
+            {video && models.some((m) => modeFor(m) === 'edit') && (
               <button
                 onClick={() => {
                   changeMode('edit');
@@ -593,7 +718,14 @@ function RoomView({
         }}
       >
         <header className={styles.row}>
-          <strong>{room.title}</strong>
+          <strong>
+            {room.title}
+            {model && (
+              <small>
+                {model.provider} · {model.label || model.id}
+              </small>
+            )}
+          </strong>
           <button
             title={t('agent.roomName')}
             aria-label={t('agent.roomName')}
@@ -674,7 +806,8 @@ function RoomView({
               </div>
               <small>
                 {turn.employee ? '@' + turn.employee + ' · ' : ''}
-                {turn.model} · {t('agent.status.' + turn.status, { defaultValue: turn.status })}
+                {models.find((m) => m.id === turn.model)?.label || turn.model} ·{' '}
+                {t('agent.status.' + turn.status, { defaultValue: turn.status })}
               </small>
               <div className={styles.reply}>
                 <Reply value={answer(turn) || turn.error || ''} />
@@ -682,8 +815,17 @@ function RoomView({
               {turn.output?.media_id &&
                 media({
                   media_id: turn.output.media_id,
-                  mime: turn.type === 'video' ? 'video/mp4' : 'image/png',
+                  mime:
+                    turn.type === 'video'
+                      ? 'video/mp4'
+                      : turn.type === 'voice'
+                        ? turn.output.mime || 'audio/wav'
+                        : 'image/png',
                 })}
+              {Array.isArray(turn.output?.data) &&
+                turn.output.data.map(
+                  (item) => item?.media_id && media({ media_id: item.media_id, mime: 'image/png' })
+                )}
               {Array.isArray(turn.output?.files) && turn.output.files.map(media)}
               {answer(turn) && (
                 <div className={styles.row}>
@@ -781,7 +923,8 @@ function RoomView({
                 }}
               />
               <button
-                title={t('threads.limits')}
+                disabled={!canAttach}
+                title={t(canAttach ? 'threads.limits' : 'threads.noFiles')}
                 aria-label={t('threads.attach')}
                 onClick={() => input.current?.click()}
               >
@@ -792,11 +935,13 @@ function RoomView({
                 value={mode}
                 onChange={(e) => changeMode(e.target.value as Mode)}
               >
-                {modes.map((m) => (
-                  <option key={m} value={m}>
-                    {t('threads.' + m)}
-                  </option>
-                ))}
+                {modes
+                  .filter((m) => m === mode || models.some((item) => modeFor(item) === m))
+                  .map((m) => (
+                    <option key={m} value={m}>
+                      {t('threads.' + m)}
+                    </option>
+                  ))}
               </select>
               {busy || running ? (
                 <button onClick={() => void stop()}>{t('agent.stop')}</button>
@@ -817,19 +962,22 @@ function RoomView({
       {settings && (
         <aside>
           <strong>{t('agent.modelSettings')}</strong>
-          <label>
-            {t('agent.chooseModel')}
-            <select value={model?.id || ''} onChange={(e) => setModelId(e.target.value)}>
-              {available.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.id}
-                </option>
-              ))}
-            </select>
-          </label>
-          <small>{t('threads.account')}</small>
-          <strong>{account ? accountInfo(account) : room.account || t('threads.auto')}</strong>
-          <small>{t('threads.limits')}</small>
+          <ModelPicker
+            models={available}
+            value={model?.id || ''}
+            choose={(id) => {
+              setModelId(id);
+              resetAttachments();
+              setPlan([]);
+            }}
+          />
+          {model?.provider === 'muse-http' && (
+            <>
+              <small>{t('threads.account')}</small>
+              <strong>{account ? accountInfo(account) : room.account || t('threads.auto')}</strong>
+              <small>{t('threads.limits')}</small>
+            </>
+          )}
           {mode === 'text' && members.length > 0 && (
             <>
               <strong>{t('agent.studio.member')}</strong>

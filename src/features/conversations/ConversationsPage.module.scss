@@ -29,7 +29,7 @@
     color: inherit;
     background: var(--agent-surface);
     border: 1px solid var(--border-color);
-    border-radius: 10px;
+    border-radius: var(--control-radius);
     padding: 9px 11px;
     max-width: 100%;
     min-width: 0;
@@ -49,6 +49,7 @@
     min-width: 0;
   }
   button {
+    border-radius: var(--pill-radius);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -86,15 +87,31 @@
 .grid,
 .connect {
   border: 1px solid var(--border-color);
-  border-radius: 18px;
+  border-radius: var(--card-radius);
   background: var(--agent-surface);
   overflow: hidden;
   display: grid;
 }
+.connect {
+  --inset: clamp(15px, 3vw, 38px);
+  &::before {
+    content: '';
+    margin: calc(-1 * var(--inset)) calc(-1 * var(--inset)) 4px;
+    height: clamp(66px, 12vh, 108px);
+    background: var(--plasma) url('../../assets/caldera-field.svg') center / cover;
+  }
+  [role='alert'] {
+    color: var(--accent-ink);
+  }
+}
+.grid .list button[aria-current='true'] {
+  background: var(--sulfur);
+  color: var(--obsidian);
+}
 .connect,
 .empty form {
   margin: 6vh auto;
-  padding: clamp(15px, 3vw, 38px);
+  padding: var(--inset, clamp(15px, 3vw, 38px));
   width: min(100%, 440px);
   box-sizing: border-box;
   display: grid;
@@ -149,7 +166,7 @@
   max-height: 100%;
   overflow: auto;
   padding: 22px;
-  color: var(--agent-accent-ink);
+  color: var(--text-primary);
   form {
     margin: 0 auto;
     padding-block: 8px;
@@ -218,7 +235,8 @@
   gap: 8px;
   margin-block: 8px;
   img,
-  video {
+  video,
+  audio {
     display: block;
     max-height: 320px;
     max-width: 100%;
@@ -230,7 +248,7 @@
   padding: 10px;
   background: var(--agent-side);
   border: 1px solid var(--border-color);
-  border-radius: 15px;
+  border-radius: var(--panel-radius);
   max-height: 50%;
   overflow: auto;
   textarea {
@@ -267,4 +285,8 @@
       min-height: 510px;
     }
   }
+}
+
+.feed audio {
+  max-width: 100%;
 }

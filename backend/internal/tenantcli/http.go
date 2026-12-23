@@ -796,10 +796,14 @@ func (a *API) videoReferencesEnabled(model Model) bool {
 
 func (a *API) ClientRoutes(g *gin.RouterGroup) {
 	g.Use(a.clientAudit(), a.clientAuth())
-	a.teamRoutes(g)
-	a.conversationRoutes(g)
 	a.projectRoutes(g)
 	a.toolRoutes(g)
+	a.chatRoutes(g)
+}
+
+func (a *API) chatRoutes(g *gin.RouterGroup) {
+	a.teamRoutes(g)
+	a.conversationRoutes(g)
 	g.POST("/media", func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, MaxMediaReferenceBytes+1024*1024)
 		file, header, err := c.Request.FormFile("file")
@@ -897,6 +901,9 @@ func (a *API) ClientRoutes(g *gin.RouterGroup) {
 			editReady := a.MediaEnabled != nil && a.MediaEnabled(m, "edit")
 			entry := gin.H{"id": m.ID, "object": "model", "type": m.Kind, "provider": m.Provider, "price_credits": m.PriceCredits, "pricing_unit": m.PricingUnit, "default": isDefault,
 				"tenant_generation_available": generationAvailable, "reference_upload_available": editReady || mediaReady && a.videoReferencesEnabled(m)}
+			if i.Key.ID == workspaceKey {
+				entry["label"] = m.Label
+			}
 			if config := tenantMediaModelInfo(m); generationAvailable && config != nil {
 				entry["modelInfo"] = config
 			}
@@ -978,7 +985,13 @@ func (a *API) submit(c *gin.Context, modelID, kind, action string) {
 		return
 	}
 	if kind == "video" || kind == "voice" || action == "edit" {
-		models, err := a.Store.Models()
+		var models []Model
+		var err error
+		if a.id(c).Key.ID == workspaceKey {
+			models, err = a.Store.AllowedForKey(a.id(c).Key)
+		} else {
+			models, err = a.Store.Models()
+		}
 		if err != nil {
 			sendError(c, err)
 			return

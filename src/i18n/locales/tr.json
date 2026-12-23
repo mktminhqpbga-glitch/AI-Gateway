@@ -15,14 +15,20 @@
     "fork": "Yanıtı yeni taslağa al",
     "pin": "Sabitle veya ayır",
     "restore": "Geri yükle",
-    "hint": "Muse’a sorun, dosya bırakın veya @çalışan çağırın. Hesap sabittir. Görev içeriği en çok 72 saat saklanır.",
+    "hint": "İstek yazın veya @çalışan etiketleyin. Görev içeriği en fazla 72 saat saklanır.",
     "attach": "Ekle",
     "mode": "Mod",
     "text": "Sohbet",
     "image": "Görsel oluştur",
     "video": "Video oluştur",
     "approve": "Onayla ve ata",
-    "expired": "İçerik süresi doldu"
+    "expired": "İçerik süresi doldu",
+    "gateway": "Gateway modellerini kullan",
+    "scope": "Ortak yönetici geçmişini kullanır. Müşteri odaları ve Muse hesapları için aşağıya müşteri anahtarını girin.",
+    "denied": "Müşteri anahtarı geçersiz, süresi dolmuş veya iptal edilmiş. agw_ anahtarı veya yönetim oturumu kullanın.",
+    "adminDenied": "Yönetim anahtarıyla yeniden giriş yapın.",
+    "noFiles": "Bu model sohbette ekleri desteklemiyor.",
+    "voice": "Ses oluştur"
   },
   "agent": {
     "desk": {

@@ -8,6 +8,7 @@ export type Room = {
   trash: boolean;
   updated: string;
   account: string;
+  model?: string;
   version: number;
 };
 export type Account = {
@@ -30,11 +31,14 @@ export type Turn = Job & {
 };
 export type Transcript = { room: Room; turns: Turn[] };
 export type Asset = { media_id: string; mime: string };
-export const modes = ['text', 'image', 'video', 'edit', 'extend'] as const;
+export const modes = ['text', 'image', 'video', 'edit', 'extend', 'voice'] as const;
 export type Mode = (typeof modes)[number];
 export function modeFor(m: AgentModel): Mode | undefined {
   if (m.type === 'text') return 'text';
-  if (m.provider !== 'muse-http') return;
+  if (m.provider !== 'muse-http') {
+    if (m.type === 'image' || m.type === 'video' || m.type === 'voice') return m.type;
+    return;
+  }
   switch (m.muse_operation) {
     case 'muse-http-image':
       return 'image';
@@ -95,5 +99,25 @@ export function validFiles(mode: Mode, files: File[], assets: Asset[]) {
     ) &&
     refs.reduce((s, f) => s + f.size, 0) <= 2800000 &&
     assets.every((a) => a.mime === 'video/mp4' || a.mime.startsWith('image/'))
+  );
+}
+
+export function chatModels(models: AgentModel[]) {
+  return models
+    .filter((m) => m.tenant_generation_available && modeFor(m))
+    .sort(
+      (a, b) =>
+        modes.indexOf(modeFor(a)!) - modes.indexOf(modeFor(b)!) ||
+        Number(!!b.default) - Number(!!a.default) ||
+        a.provider.localeCompare(b.provider) ||
+        (a.label || a.id).localeCompare(b.label || b.id)
+    );
+}
+
+export function acceptsAttachments(model?: AgentModel) {
+  return (
+    !!model &&
+    (model.provider === 'muse-http' ||
+      (model.reference_upload_available && (model.type === 'image' || model.type === 'video')))
   );
 }

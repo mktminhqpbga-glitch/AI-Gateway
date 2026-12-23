@@ -100,6 +100,10 @@ func (s *Store) GrantKey(keyID, modelID string, enabled bool) error {
 }
 
 func keyCanUse(tx *bolt.Tx, k APIKey, modelID string) bool {
+	if routeBucket(k) == workspaceCatalog {
+		b := tx.Bucket([]byte(workspaceCatalog))
+		return b != nil && b.Get([]byte(modelID)) != nil
+	}
 	if k.Scoped {
 		g, e := load[KeyGrant](tx, "key_grants", key(k.ID, modelID))
 		return e == nil && g.Enabled
@@ -119,7 +123,7 @@ func (s *Store) AllowedForKey(k APIKey) ([]Model, error) {
 		if e != nil || user.Status != "active" {
 			return ErrUnauthorized
 		}
-		models, e := list[Model](tx, "models")
+		models, e := list[Model](tx, routeBucket(current))
 		if e != nil {
 			return e
 		}

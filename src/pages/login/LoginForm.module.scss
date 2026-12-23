@@ -1,5 +1,5 @@
 $field-height: 44px;
-$field-radius: 10px;
+$field-radius: 16px;
 
 @keyframes fieldRise {
   from {
@@ -228,7 +228,7 @@ $field-radius: 10px;
   justify-content: center;
   gap: 8px;
   border: 0;
-  border-radius: $field-radius;
+  border-radius: var(--pill-radius);
   background: var(--login-submit-bg);
   color: var(--login-submit-fg);
   font: inherit;

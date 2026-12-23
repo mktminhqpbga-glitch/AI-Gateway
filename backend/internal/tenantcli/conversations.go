@@ -18,6 +18,7 @@ type conversation struct {
 	Project string   `json:"project"`
 	Pinned  bool     `json:"pinned"`
 	Trash   bool     `json:"trash"`
+	Model   string   `json:"model,omitempty"`
 	Account string   `json:"account"`
 	Updated string   `json:"updated"`
 	Version int      `json:"version"`
@@ -55,6 +56,17 @@ func (s *Store) changeThread(k, idParam string, patch conversation) (conversatio
 				}
 			}
 			room.ID = id()
+			if patch.Model != "" {
+				owner, err := projectOwner(tx, k)
+				if err != nil {
+					return err
+				}
+				m, err := load[Model](tx, routeBucket(owner.Key), []byte(patch.Model))
+				if err != nil || !m.Enabled || !keyCanUse(tx, owner.Key, m.ID) || (patch.Account != "" && m.Provider != MuseProvider) || (m.Provider == MuseProvider && !s.HasMuseKey(k)) {
+					return ErrForbidden
+				}
+				room.Model = m.ID
+			}
 			if patch.Account != "" {
 				for _, a := range s.MuseSnapshot() {
 					if a.KeyID == k && a.ID == patch.Account {
@@ -120,6 +132,9 @@ func bindThread(thread, brief string) func(*bolt.Tx, *Job) error {
 		if j.Snapshot.Provider == MuseProvider {
 			j.UpstreamAuthID = r.Account
 			j.MuseTurn++
+		}
+		if j.EmployeeID == "" {
+			r.Model = j.ModelID
 		}
 		r.Jobs = append(r.Jobs, j.ID)
 		r.Updated = timestamp()
