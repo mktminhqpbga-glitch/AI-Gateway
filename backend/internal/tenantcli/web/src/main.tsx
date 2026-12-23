@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import '../../../../../src/styles/global.scss';
+import './styles/global.scss';
 import './tenant.scss';
 
 type MediaKind='text'|'image'|'video'|'voice';

@@ -9,13 +9,13 @@
 @mixin login-tokens-light {
   color-scheme: light;
 
-  --login-bg: #f7f6f2;
-  --login-dot-color: #fc5000;
+  --login-bg: #faf9f5;
+  --login-dot-color: #1c1917;
   --login-title: #1c1917;
 
   --login-text: #1c1917;
   --login-text-muted: #57534e;
-  --login-text-faint: #716e67;
+  --login-text-faint: #8a847e;
 
   --login-field-bg: rgba(28, 25, 23, 0.025);
   --login-field-bg-focus: #ffffff;
@@ -27,9 +27,9 @@
   --login-hover-bg: rgba(28, 25, 23, 0.06);
   --login-outline: rgba(28, 25, 23, 0.5);
 
-  --login-submit-bg: #ff722d;
-  --login-submit-hover: #ff894a;
-  --login-submit-fg: #070607;
+  --login-submit-bg: #1c1917;
+  --login-submit-hover: #000000;
+  --login-submit-fg: #fafaf9;
 
   --login-error: #b3402f;
 
@@ -62,7 +62,7 @@
   color-scheme: dark;
 
   --login-bg: #000000;
-  --login-dot-color: #fc5000;
+  --login-dot-color: #e2e8f0;
   --login-title: #ffffff;
 
   --login-text: #f5f5f4;
@@ -79,8 +79,8 @@
   --login-hover-bg: rgba(255, 255, 255, 0.06);
   --login-outline: rgba(255, 255, 255, 0.55);
 
-  --login-submit-bg: #ff722d;
-  --login-submit-hover: #ff894a;
+  --login-submit-bg: #f5f5f4;
+  --login-submit-hover: #ffffff;
   --login-submit-fg: #0a0a0a;
 
   --login-error: #f2a59a;

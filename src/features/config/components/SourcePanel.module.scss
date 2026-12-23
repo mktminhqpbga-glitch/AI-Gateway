@@ -62,8 +62,8 @@
   height: 30px;
   border-radius: $radius-full;
   border: 1px solid var(--text-primary);
-  background: var(--ember);
-  color: var(--obsidian);
+  background: var(--text-primary);
+  color: var(--bg-secondary);
   transition:
     transform var(--dur-press, 160ms) var(--ease-out-strong, ease-out),
     background-color $transition-fast,
@@ -82,7 +82,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .searchButton:hover:not(:disabled) {
-    background: var(--primary-hover);
+    background: color-mix(in srgb, var(--text-primary) 86%, var(--bg-secondary));
     border-color: transparent;
   }
 }

@@ -1,4 +1,3 @@
-import { fontNotices } from './fontNotices.ts';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { viteSingleFile } from 'vite-plugin-singlefile';
@@ -43,7 +42,6 @@ function getVersion(): string {
 export default defineConfig({
   plugins: [
     react(),
-    fontNotices(),
     viteSingleFile({
       removeViteModuleLoader: true
     })

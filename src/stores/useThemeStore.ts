@@ -26,7 +26,7 @@ const getSystemTheme = (): ResolvedTheme => {
 };
 
 const resolveAutoTheme = (): AppliedTheme => {
-  return getSystemTheme();
+  return getSystemTheme() === 'dark' ? 'dark' : 'white';
 };
 
 const normalizeResolvedTheme = (theme: AppliedTheme): ResolvedTheme => {

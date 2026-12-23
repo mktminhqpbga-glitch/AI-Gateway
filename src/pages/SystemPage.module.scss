@@ -34,14 +34,16 @@
   height: 108px;
   border-radius: 26px;
   object-fit: cover;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
 }
 
 .aboutTitle {
   width: min(100%, 920px);
-  font: 400 clamp(28px, 4.2vw, 48px)/1.2 var(--display-face);
-  text-transform: uppercase;
+  font-size: clamp(28px, 4.2vw, 44px);
+  font-weight: 800;
+  line-height: 1.12;
   color: var(--text-primary);
-  letter-spacing: 0.02em;
+  letter-spacing: -0.02em;
   text-align: center;
   text-wrap: balance;
   white-space: normal;

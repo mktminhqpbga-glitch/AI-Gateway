@@ -134,6 +134,7 @@ function Connection({ origin }: { origin: string }) {
             }
           }}
         >
+          <IconBot size={32} />
           <h2>{t('agent.startConversation')}</h2>
           {failure && <small role="alert">{failure}</small>}
           <button
