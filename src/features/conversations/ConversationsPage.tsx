@@ -11,12 +11,13 @@ import {
   IconUpload,
   IconX,
 } from '@/components/ui/icons';
-import { useAuthStore } from '@/stores';
+import { useAuthStore, useNotificationStore } from '@/stores';
 import { resolveTenantOrigin } from '../tenant/tenantApi';
 import { createAgentClient, GatewayError, type AgentModel } from '../agent/agentApi';
 import { Preview } from '../agent/Output';
 import { parseDirector, type FlowNode } from '../agent/projects';
-import type { Member } from '../agent/team';
+import type { Member, Team } from '../agent/team';
+import { EmployeeDialog } from './EmployeeDialog';
 import {
   acceptsAttachments,
   chatModels,
@@ -179,7 +180,12 @@ function Workspace({
   const { t } = useTranslation();
   const [index, setIndex] = useState<Directory>({ data: [], accounts: [] });
   const [models, setModels] = useState<AgentModel[]>([]);
-  const [team, setTeam] = useState<Member[]>([]);
+  const [team, setTeam] = useState<Team>({ version: 0, knowledge: '', members: [] });
+  const [editor, setEditor] = useState<{ team: Team; member?: Member }>();
+  const showNotification = useNotificationStore((s) => s.showNotification);
+  function updateTeam(next: Team) {
+    setTeam((old) => (old.version > next.version ? old : next));
+  }
   const [error, setError] = useState('');
   const [selected, setSelected] = useState('');
   const [search, setSearch] = useState('');
@@ -206,7 +212,7 @@ function Workspace({
         if (rev !== revision.current) return;
         setIndex(data);
         setModels(chatModels(list));
-        setTeam(profiles.members || []);
+        updateTeam(profiles);
         setError('');
         setReady(true);
       } catch (e) {
@@ -267,6 +273,24 @@ function Workspace({
   return (
     <>
       {error && <p role="alert">{error}</p>}
+      {editor && (
+        <EmployeeDialog
+          team={editor.team}
+          member={editor.member}
+          preferredModel={current?.model ?? chosen?.id}
+          project={current?.project ?? ''}
+          models={models}
+          client={client}
+          onClose={() => setEditor(undefined)}
+          onConflict={() => void reload()}
+          onSaved={(next, id) => {
+            updateTeam(next);
+            setEditor(undefined);
+            setSettings(true);
+            showNotification(t('threads.memberSaved', { id }), 'success');
+          }}
+        />
+      )}
       <div className={styles.grid} data-settings={settings}>
         <aside>
           <div className={styles.row}>
@@ -290,6 +314,10 @@ function Workspace({
               <IconRefreshCw size={16} />
             </button>
           </div>
+          <button onClick={() => setEditor({ team })}>
+            <IconPlus size={16} />
+            {t('threads.addMember')}
+          </button>
           <input
             type="search"
             aria-label={t('threads.search')}
@@ -392,7 +420,8 @@ function Workspace({
             draft={draft}
             client={client}
             models={models}
-            team={team}
+            team={team.members}
+            editMember={(member) => setEditor({ team, member })}
             accounts={index.accounts}
             settings={settings}
             toggle={() => setSettings(!settings)}
@@ -417,6 +446,7 @@ type Props = {
   client: Client;
   models: AgentModel[];
   team: Member[];
+  editMember: (member: Member) => void;
   accounts: Account[];
   settings: boolean;
   toggle: () => void;
@@ -460,6 +490,7 @@ function RoomView({
   client,
   models,
   team,
+  editMember,
   accounts,
   settings,
   toggle,
@@ -983,13 +1014,19 @@ function RoomView({
             <>
               <strong>{t('agent.studio.member')}</strong>
               {members.map((m) => (
-                <button
-                  key={m.id}
-                  title={m.identity}
-                  onClick={() => setText((v) => '@' + m.id + ' ' + v)}
-                >
-                  @{m.id} · {m.identity}
-                </button>
+                <div className={styles.memberRow} key={m.id}>
+                  <button title={m.identity} onClick={() => setText((v) => '@' + m.id + ' ' + v)}>
+                    @{m.id} · {m.identity}
+                  </button>
+                  <button
+                    title={t('threads.editMember', { id: m.id })}
+                    aria-label={t('threads.editMember', { id: m.id })}
+                    onClick={() => editMember(m)}
+                    disabled={running || busy}
+                  >
+                    <IconPencil size={14} />
+                  </button>
+                </div>
               ))}
               <label>
                 {t('agent.coordinator')}

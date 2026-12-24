@@ -272,3 +272,72 @@
 .feed audio {
   max-width: 100%;
 }
+
+.employeeForm {
+  fieldset {
+    border: 0;
+    padding: 0;
+    margin: 0 0 14px;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    @media (max-width: 520px) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  label {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    min-width: 0;
+    font-size: 0.87rem;
+    gap: 6px;
+  }
+  input,
+  select,
+  textarea {
+    min-width: 0;
+    width: 100%;
+  }
+  textarea {
+    resize: vertical;
+  }
+  small {
+    color: var(--text-secondary);
+  }
+}
+
+.employeeActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  @media (max-width: 768px) {
+    flex-direction: column-reverse;
+  }
+}
+
+.employeeFooter {
+  width: 100%;
+  [role='alert'] {
+    margin: 0 0 10px;
+    color: var(--failure-badge-text);
+    background: var(--failure-badge-bg);
+    padding: 10px;
+    border-radius: 8px;
+  }
+}
+
+.wide {
+  grid-column: 1 / -1;
+}
+
+.memberRow {
+  display: flex;
+  gap: 4px;
+  button:first-child {
+    flex: 1;
+    justify-content: flex-start;
+    text-align: left;
+  }
+}

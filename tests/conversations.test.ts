@@ -1,4 +1,5 @@
 import { expect, it } from 'bun:test';
+import { prepareEmployee, suggestHandle } from '../src/features/conversations/employees';
 import { createAgentClient } from '../src/features/agent/agentApi';
 import {
   mentions,
@@ -126,4 +127,83 @@ it('keeps management requests isolated and reports an invalid customer key', asy
   } finally {
     globalThis.fetch = prior;
   }
+});
+
+const profile = {
+  id: 'mai',
+  identity: 'Mai',
+  project: 'Video',
+  model: 'chat',
+  soul: '',
+  skills: '',
+  memory: '',
+  budget: 0,
+};
+const profiles = { version: 3, knowledge: 'team knowledge', members: [profile] };
+const chatRoute = {
+  id: 'chat',
+  type: 'text',
+  provider: 'example',
+  tenant_generation_available: true,
+  reference_upload_available: false,
+};
+
+it('creates a mentionable profile without replacing the current team or its knowledge', () => {
+  expect(suggestHandle('  Đào – Biên kịch  ')).toBe('dao-bien-kich');
+  const next = prepareEmployee(profiles, { ...profile, id: '@LAN', identity: ' Lan ' }, [
+    chatRoute,
+  ]);
+  expect(next.team).toEqual({
+    ...profiles,
+    members: [profile, { ...profile, id: 'lan', identity: 'Lan' }],
+  });
+  expect(mentions('@lan viết kịch bản', next.team!.members)).toEqual(['lan']);
+  expect(profiles.members).toHaveLength(1);
+});
+
+it('edits one employee with a stable handle and preserves team version for conflict detection', () => {
+  const draft = { ...profile, skills: 'Translate', budget: 15 };
+  expect(prepareEmployee(profiles, draft, [chatRoute], 'mai').team).toEqual({
+    ...profiles,
+    members: [draft],
+  });
+  expect(prepareEmployee(profiles, draft, [chatRoute]).error).toBe('threads.duplicate');
+  expect(prepareEmployee(profiles, { ...draft, id: 'lan' }, [chatRoute], 'mai').error).toBe(
+    'threads.teamConflict'
+  );
+});
+
+it('rejects invalid handles, byte limits, budgets and unavailable or non-chat models', () => {
+  const next = { ...profile, id: 'lan' };
+  for (const id of ['a', 'a b', '1lan', 'a'.repeat(65)]) {
+    expect(prepareEmployee(profiles, { ...next, id }, [chatRoute]).error).toBe(
+      'threads.handleHint'
+    );
+  }
+  for (const patch of [
+    { identity: ' ' },
+    { identity: 'Đ'.repeat(101) },
+    { project: 'a'.repeat(201) },
+    { skills: 'x'.repeat(8000), soul: 'x' },
+    { budget: 1.5 },
+    { budget: -1 },
+    { budget: 1e12 + 1 },
+  ]) {
+    expect(prepareEmployee(profiles, { ...next, ...patch }, [chatRoute]).error).toBe(
+      'threads.profileLimits'
+    );
+  }
+  for (const patch of [
+    { type: 'video' },
+    { tenant_generation_available: false },
+    { id: 'other' },
+  ]) {
+    expect(prepareEmployee(profiles, next, [{ ...chatRoute, ...patch }]).error).toBe(
+      'threads.noChatModel'
+    );
+  }
+  const members = Array.from({ length: 50 }, (_, i) => ({ ...profile, id: 'id-' + i }));
+  expect(prepareEmployee({ ...profiles, members }, next, [chatRoute]).error).toBe(
+    'threads.teamFull'
+  );
 });

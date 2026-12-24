@@ -1,5 +1,17 @@
 {
   "threads": {
+    "addMember": "Çalışan oluştur",
+    "editMember": "@{{id}} profilini düzenle",
+    "handle": "@kullanıcı adı",
+    "handleHint": "Küçük harfle başlayan 2–64 karakter kullanın. Yalnızca a–z, 0–9 ve kısa çizgi geçerlidir.",
+    "duplicate": "Bu ad kullanılıyor. Başka bir ad seçin.",
+    "teamFull": "Ekipte zaten 50 çalışan var.",
+    "noChatModel": "Kullanılabilir bir sohbet modeli seçin.",
+    "profileLimits": "Ad ve proje ayrı ayrı en fazla 200 bayt, stil, beceriler ve bellek toplamda en fazla 8.000 bayt olabilir. Bütçeyi kontrol edin.",
+    "teamScope": "Aynı yönetici alanı veya müşteri anahtarındaki odalar profilleri paylaşır. Görev atamak için sohbette @ad yazın.",
+    "memberSaved": "@{{id}} kaydedildi. Görev atamak için @{{id}} yazın.",
+    "teamConflict": "Ekip değişti. Kaydetmeden önce profili kapatıp yeniden açın.",
+    "saveFailed": "Profil kaydedilemedi. Listeyi yenileyin ve model izinlerini kontrol edin.",
     "disconnect": "Anahtarı değiştir",
     "new": "Yeni sohbet",
     "search": "Başlık veya proje ara",

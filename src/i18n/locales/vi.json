@@ -1,5 +1,17 @@
 {
   "threads": {
+    "addMember": "Tạo nhân viên",
+    "editMember": "Chỉnh sửa @{{id}}",
+    "handle": "Tên gọi @",
+    "handleHint": "Tên gọi cần 2–64 ký tự, bắt đầu bằng chữ cái thường và chỉ gồm a–z, 0–9 hoặc dấu gạch ngang.",
+    "duplicate": "Tên gọi đã có người dùng. Hãy chọn tên khác.",
+    "teamFull": "Đội đã có đủ 50 nhân viên.",
+    "noChatModel": "Hãy chọn một model trò chuyện đang khả dụng.",
+    "profileLimits": "Tên và dự án tối đa 200 byte mỗi mục. Phong cách, kỹ năng và ghi nhớ cộng lại tối đa 8.000 byte. Kiểm tra lại ngân sách.",
+    "teamScope": "Hồ sơ dùng chung giữa các phòng trong cùng phiên quản trị hoặc cùng khóa khách hàng. Gõ @tên-gọi trong chế độ trò chuyện để giao việc.",
+    "memberSaved": "Đã lưu @{{id}}. Gõ @{{id}} để giao việc.",
+    "teamConflict": "Đội đã thay đổi. Hãy đóng và mở lại hồ sơ để kiểm tra trước khi lưu.",
+    "saveFailed": "Không lưu được hồ sơ. Hãy làm mới danh sách và kiểm tra quyền sử dụng model.",
     "disconnect": "Đổi khóa",
     "new": "Hội thoại mới",
     "search": "Tìm tên hoặc dự án",

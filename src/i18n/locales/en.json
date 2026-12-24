@@ -1,5 +1,17 @@
 {
   "threads": {
+    "addMember": "Create employee",
+    "editMember": "Edit @{{id}}",
+    "handle": "@handle",
+    "handleHint": "Use 2–64 characters starting with a lowercase letter. Only a–z, 0–9 and hyphens are allowed.",
+    "duplicate": "This handle is taken. Choose another one.",
+    "teamFull": "The team already has 50 employees.",
+    "noChatModel": "Choose an available chat model.",
+    "profileLimits": "Name and project can each use 200 bytes. Style, skills and memory share 8,000 bytes. Check the budget.",
+    "teamScope": "Profiles are shared by rooms in the same admin workspace or under the same customer key. Type @handle in chat to assign work.",
+    "memberSaved": "Saved @{{id}}. Type @{{id}} to assign work.",
+    "teamConflict": "The team changed. Close and reopen the profile to review before saving.",
+    "saveFailed": "Could not save the profile. Refresh the list and check model permissions.",
     "disconnect": "Switch key",
     "new": "New conversation",
     "search": "Find by title or project",
